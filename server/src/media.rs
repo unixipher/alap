@@ -169,3 +169,25 @@ struct Slot {
     sound_clock: Clock,
     video_clock: Clock,
 }
+
+/// Makes the time run on smoothly when a slot changes to another person or layer.
+#[derive(Default)]
+struct Clock {
+    shift: i128,
+    last: Option<(i128, Instant)>,
+}
+
+impl Clock {
+    fn change_source(&mut self, time: MediaTime, now: Instant) {
+        if let Some((last, at)) = self.last {
+            let passed = now.saturating_duration_since(at).as_secs_f64() * f64::from(time.denom());
+            self.shift = last + (passed as i128).max(1) - i128::from(time.numer());
+        }
+    }
+
+    fn time(&mut self, time: MediaTime, now: Instant) -> MediaTime {
+        let shifted = (i128::from(time.numer()) + self.shift).max(0);
+        self.last = Some((shifted, now));
+        MediaTime::new(shifted as u64, time.frequency())
+    }
+}
