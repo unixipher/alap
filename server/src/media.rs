@@ -421,3 +421,33 @@ impl Media {
             _ => {}
         }
     }
+
+    // ---------- passing on ----------
+
+    fn viewers(&self, id: u64) -> Vec<u64> {
+        let room = self.members.get(&id).and_then(|member| self.rooms.get(&member.room));
+        room.map(|room| room.members.iter().copied().filter(|other| *other != id).collect()).unwrap_or_default()
+    }
+
+    fn sound(&mut self, id: u64, data: MediaData) {
+        let Some(member) = self.members.get_mut(&id) else { return };
+        if member.state.muted {
+            member.loudness = 0.0;
+            return;
+        }
+        let level = data.ext_vals.audio_level.map_or(0.0, |level| 127.0 - f32::from(level).abs());
+        member.loudness = member.loudness * 0.9 + level * 0.1;
+
+        for viewer in self.viewers(id) {
+            let Some(viewer) = self.members.get_mut(&viewer) else { continue };
+            let Some(slot) = viewer.slots.iter_mut().find(|slot| slot.from == Some(id)) else { continue };
+            let Some(writer) = slot.sound.and_then(|mid| viewer.rtc.writer(mid)) else { continue };
+            let Some(pt) = writer.match_params(data.params) else { continue };
+            if std::mem::take(&mut slot.new_sound) {
+                slot.sound_clock.change_source(data.time, data.network_time);
+            }
+            let time = slot.sound_clock.time(data.time, data.network_time);
+            let _ = writer.write(pt, data.network_time, time, data.data.clone());
+            viewer.wake = data.network_time; // there is something to send
+        }
+    }
