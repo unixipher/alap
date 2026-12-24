@@ -47,3 +47,23 @@ export async function onUser(next) {
   tell(clerk.user);
   clerk.addListener(({ user }) => user !== undefined && tell(user));
 }
+
+export async function login() {
+  if (!clerk?.client) return location.reload();
+  sessionStorage.back = location.pathname;
+  try {
+    await clerk.client.signIn.authenticateWithRedirect({
+      strategy: "oauth_google",
+      redirectUrl: `${location.origin}/sso-callback`,
+      redirectUrlComplete: location.href,
+    });
+  } catch (error) {
+    console.error(error);
+    throw new Error("Login did not work. Please try again.");
+  }
+}
+
+export const logout = () => clerk.signOut({ redirectUrl: "/" });
+
+// Proves to our server who we are. It is good for one minute.
+export const token = () => clerk.session?.getToken();
