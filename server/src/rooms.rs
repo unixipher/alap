@@ -179,3 +179,23 @@ pub struct Rooms {
 pub fn is_code(text: &str) -> bool {
     text.len() == 4 && text.bytes().all(|b| b.is_ascii_alphanumeric())
 }
+
+impl Rooms {
+    /// Call this once a minute.
+    pub fn clean_up(&mut self) {
+        self.tries.clear();
+        self.rooms.retain(|_, room| !room.waiting.is_empty() || !room.inside.is_empty() || room.is_kept());
+    }
+
+    /// Returns None when the request makes no sense, and the connection should be closed.
+    fn check(&mut self, person: &Person, code: &str) -> Option<bool> {
+        if !is_code(code) || self.places.contains_key(&person.connection) {
+            return None;
+        }
+        let tries = self.tries.entry(person.user.clone()).or_default();
+        *tries += 1;
+        if *tries > MAX_TRIES {
+            person.tell(Tell::Busy);
+        }
+        Some(*tries <= MAX_TRIES)
+    }
