@@ -61,6 +61,9 @@ pub struct Sending {
     /// They share a tab with its sound, so there is something to hear even when they are muted.
     #[serde(default)]
     pub playing: bool,
+    /// They record the call. Everyone must see that.
+    #[serde(default)]
+    pub recording: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -340,7 +343,7 @@ mod tests {
         }
 
         fn enter(&mut self, rooms: &mut Rooms, how: How) -> Tell {
-            let state = Sending { muted: false, picture: Picture::Camera, turning: false, playing: false };
+            let state = Sending { muted: false, picture: Picture::Camera, turning: false, playing: false, recording: false };
             let entry = Entry { person: self.0.clone(), offer: "offer".into(), state, key: "key".into() };
             rooms.enter(entry, "AbX4".into(), how).unwrap();
             self.heard().remove(0)

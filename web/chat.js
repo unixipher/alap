@@ -2,6 +2,7 @@
 //
 // Messages live only in this page, and are gone when you leave the call.
 
+import { paint } from "./paint.js";
 import * as sound from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +41,7 @@ export function end() {
 export function toggle(open) {
   const hadFocus = $("chat").contains(document.activeElement);
   $("chat").hidden = !open;
+  if (!open) toggleList(false);
   document.body.classList.toggle("chatting", open);
   button.setAttribute("aria-expanded", open);
   if (open) {
@@ -68,12 +70,16 @@ export function setPeople(list) {
 
 const isGone = () => Boolean(to) && !people.some(({ key }) => key === to);
 
-function drawPeople() {
-  const options = [new Option("Everyone", ""), ...people.map(({ name, key }) => new Option(name, key))];
+function choices() {
+  const all = [{ key: "", name: "Everyone" }, ...people];
   // Someone who left stays chosen. Changing to "Everyone" by itself could show a private message to all.
-  if (isGone()) options.push(new Option(`${toName} (left)`, to));
-  $("to").replaceChildren(...options);
-  $("to").value = to;
+  if (isGone()) all.push({ key: to, name: `${toName} (left)` });
+  return all;
+}
+
+function drawPeople() {
+  $("to-name").textContent = choices().find(({ key }) => key === to).name;
+  if (!$("to-list").hidden) drawList();
   drawNote();
 }
 
@@ -85,10 +91,95 @@ function drawNote(problem = "") {
   $("send-words").disabled = !people.length || isGone();
 }
 
-$("to").onchange = () => {
-  to = $("to").value;
-  toName = people.find(({ key }) => key === to)?.name ?? "";
-  drawNote();
+// Our own list, as the one of the system looks different everywhere. The focus stays on the field, and `active` is
+// the key of the line that Enter would choose.
+let active = "";
+
+function drawList() {
+  if (!choices().some(({ key }) => key === active)) active = to;
+  $("to-list").replaceChildren(...choices().map(({ key, name }, n) => {
+    const line = document.createElement("li");
+    line.id = `to-${n}`;
+    line.role = "option";
+    line.ariaSelected = String(key === to);
+    line.dataset.key = key;
+    const circle = Object.assign(document.createElement("span"), { className: "avatar", ariaHidden: "true" });
+    if (key) paint(circle, name);
+    else {
+      circle.classList.add("all");
+      circle.innerHTML = '<svg><use href="#i-people"/></svg>';
+    }
+    line.append(circle, Object.assign(document.createElement("span"), { textContent: name }));
+    line.insertAdjacentHTML("beforeend", '<svg aria-hidden="true"><use href="#i-check"/></svg>');
+    return line;
+  }));
+  setActive(active);
+}
+
+function setActive(key, scroll = true) {
+  active = key;
+  for (const line of $("to-list").children) {
+    const isActive = line.dataset.key === key;
+    line.classList.toggle("active", isActive);
+    if (!isActive) continue;
+    $("to").setAttribute("aria-activedescendant", line.id);
+    if (scroll) line.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function toggleList(open) {
+  if (open === !$("to-list").hidden) return;
+  $("to-list").hidden = !open;
+  $("to").setAttribute("aria-expanded", open);
+  if (open) {
+    active = to;
+    drawList();
+  } else {
+    $("to").removeAttribute("aria-activedescendant");
+    $("to-list").replaceChildren();
+  }
+}
+
+function choose(key) {
+  if (key !== to) {
+    to = key;
+    toName = people.find((person) => person.key === key)?.name ?? "";
+  }
+  toggleList(false);
+  drawPeople();
+}
+
+const lineOf = (event) => event.target.closest("li");
+$("to").onclick = () => toggleList($("to-list").hidden);
+$("to").onblur = () => toggleList(false);
+$("to-list").onpointerdown = (event) => event.preventDefault(); // keeps the focus on the field
+$("to-list").onmousedown = (event) => event.preventDefault();
+$("to-list").onpointermove = (event) => lineOf(event) && setActive(lineOf(event).dataset.key, false);
+$("to-list").onclick = (event) => lineOf(event) && choose(lineOf(event).dataset.key);
+document.addEventListener("pointerdown", ({ target }) => $("to-box").contains(target) || toggleList(false));
+$("to").onkeydown = (event) => {
+  const { key } = event;
+  const isOpen = !$("to-list").hidden;
+  const all = choices();
+  const at = all.findIndex((one) => one.key === active);
+  const go = (n) => setActive(all[Math.max(0, Math.min(n, all.length - 1))].key);
+  if (!isOpen) {
+    if (!["ArrowDown", "ArrowUp", "Enter", " "].includes(key)) return;
+    toggleList(true);
+  } else if (key === "ArrowDown") go(at + 1);
+  else if (key === "ArrowUp") go(at - 1);
+  else if (key === "Home") go(0);
+  else if (key === "End") go(all.length - 1);
+  else if (key === "Enter" || key === " ") choose(active);
+  else if (key === "Escape") {
+    toggleList(false);
+    event.stopPropagation(); // the chat stays open
+  } else if (key.length === 1 && !event.ctrlKey && !event.metaKey) {
+    // A letter goes to the next name that starts with it
+    const next = [...all.slice(at + 1), ...all].find(({ name }) => name.toLowerCase().startsWith(key.toLowerCase()));
+    if (next) setActive(next.key);
+  } else return;
+  event.preventDefault();
 };
 
 // ---------- messages ----------

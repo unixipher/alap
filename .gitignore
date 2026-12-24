@@ -2,3 +2,4 @@
 .env
 server/target/
 .claude
+web/captions/english/

@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as path } from "node:path";
 import { expect, test } from "@playwright/test";
 
 const fake = readFileSync(new URL("./fake-login.js", import.meta.url), "utf8");
@@ -769,7 +772,7 @@ test("on a phone, your own picture starts anew when you come back to the page", 
   await context.close();
 });
 
-test("screen sharing and picture in picture are only on computers", async ({ context }) => {
+test("screen sharing, captions and picture in picture are only on computers", async ({ context }) => {
   const [asha, link] = await start(context, "Abir Pal");
   const devices = {
     "Bela Roy": ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Mobile/15E148", 5, false],
@@ -795,6 +798,7 @@ test("screen sharing and picture in picture are only on computers", async ({ con
     await button(page, "Reactions and more").click();
     await expect(page.getByText("Noise cancellation")).toBeVisible();
     await expect(page.getByText("Picture in picture")).toBeVisible({ visible: has });
+    await expect(page.getByText("Captions in English")).toBeVisible({ visible: has });
     await page.close();
   }
 });
@@ -866,8 +870,14 @@ test("dark mode follows the device until you choose, and stays", async ({ contex
   expect(await theme(page)).toBe("light");
 });
 
+const sendTo = (page) => page.getByRole("combobox", { name: "Send to" });
+const choose = async (page, name) => {
+  await sendTo(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+  await expect(sendTo(page)).toContainText(name);
+};
 const write = async (page, text, to) => {
-  if (to) await page.getByLabel("Send to").selectOption({ label: to });
+  if (to) await choose(page, to);
   await page.getByLabel("Message", { exact: true }).fill(text);
   await page.keyboard.press("Enter");
 };
@@ -908,7 +918,7 @@ test("a chat message goes to everyone, or only to the person you choose", async 
   expect(passed.join()).not.toContain("Hello all");
 
   // When she leaves, a private message does not go to everyone instead
-  await asha.getByLabel("Send to").selectOption({ label: "Lila Sen" });
+  await choose(asha, "Lila Sen");
   await button(lila, "End call").click();
   await expect(asha.getByText("Lila Sen is not in the call any more.")).toBeVisible();
   await expect(button(asha, "Send")).toBeDisabled();
@@ -919,6 +929,33 @@ test("a chat message goes to everyone, or only to the person you choose", async 
   await button(asha, "End call").click();
   await expect(asha.locator("#chat")).toBeHidden();
   await expect(messages(asha)).toHaveCount(0);
+});
+
+test("the list of people in the chat works with the keyboard", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  await join(context, asha, link, "Lila Sen");
+  await button(asha, "Chat").click();
+  const list = asha.getByRole("listbox");
+  const active = asha.locator("#to-list .active");
+  await sendTo(asha).focus();
+  await asha.keyboard.press("ArrowDown");
+  await expect(list).toBeVisible();
+  await expect(asha.getByRole("option", { name: "Everyone" })).toHaveAttribute("aria-selected", "true");
+  await asha.keyboard.press("ArrowDown");
+  await expect(active).toHaveText(/Lila Sen/);
+  await asha.keyboard.press("Escape"); // closes the list only, and changes nothing
+  await expect(list).toBeHidden();
+  await expect(asha.locator("#chat")).toBeVisible();
+  await expect(sendTo(asha)).toContainText("Everyone");
+  await asha.keyboard.press("Enter");
+  await asha.keyboard.press("l");
+  await asha.keyboard.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(sendTo(asha)).toContainText("Lila Sen");
+  await expect(asha.getByText("Only Lila Sen will see this.")).toBeVisible();
+  await sendTo(asha).click();
+  await asha.locator("#messages").click(); // a click elsewhere closes it
+  await expect(list).toBeHidden();
 });
 
 test("a server cannot bring a chat message twice", async ({ context }) => {
@@ -961,4 +998,230 @@ test("the chat goes on after the line to the server breaks", async ({ context })
   await expect(button(asha, "Send")).toBeEnabled(); // Lila is back, and still chosen
   await write(asha, "After");
   await expect(messages(lila).nth(1)).toHaveText(/only to you.*After/s);
+});
+
+// A person whose microphone hears a sentence again and again. The voice is one of the Mac.
+const speak = async (page, words) => {
+  const folder = mkdtempSync(path(tmpdir(), "alap-"));
+  const file = path(folder, "words.wav");
+  execFileSync("say", ["-v", "Samantha", "-o", file, "--file-format=WAVE", "--data-format=LEI16@48000", words]);
+  const sound = readFileSync(file).toString("base64");
+  rmSync(folder, { recursive: true });
+  await page.addInitScript((sound) => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (want) => {
+      const stream = await real(want);
+      if (!want.audio) return stream;
+      const audio = new AudioContext();
+      const buffer = await audio.decodeAudioData(Uint8Array.from(atob(sound), (c) => c.charCodeAt(0)).buffer);
+      const out = audio.createMediaStreamDestination();
+      const say = () => {
+        const source = new AudioBufferSourceNode(audio, { buffer });
+        source.connect(out);
+        source.start();
+        source.onended = () => setTimeout(say, 2500);
+      };
+      say();
+      return new MediaStream([...stream.getVideoTracks(), ...out.stream.getAudioTracks()]);
+    };
+  }, sound);
+};
+const captionWorkers = (page) => page.workers().filter((worker) => worker.url().includes("captions"));
+
+test("captions show who says what, and leave nothing behind when they are off", async ({ context }) => {
+  test.skip(process.platform !== "darwin", "The voice comes from macOS");
+  test.setTimeout(90_000);
+  const loaded = [];
+  context.on("request", (request) => request.url().includes("/captions/") && loaded.push(request.url()));
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  await speak(lila, "Can you share your screen please? I want to see the budget numbers.");
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await videoMoves(main(asha));
+  expect(loaded).toEqual([]);
+
+  await button(asha, "Reactions and more").click();
+  const captions = button(asha, "Captions in English");
+  await captions.click();
+  await expect(captions).toHaveAttribute("aria-pressed", "true");
+  const line = asha.locator("#subtitles p", { hasText: "Lila Sen" });
+  await expect(line).toContainText(/share your screen/i, { timeout: 30_000 });
+  await expect(line).toContainText(/budget numbers/i, { timeout: 20_000 });
+  await expect(lila.locator("#subtitles p:visible")).toHaveCount(0); // only for the one who wants them
+  expect(captionWorkers(lila).length).toBe(0);
+
+  // Off: the worker and the text are gone at once, and it can start again
+  await captions.click();
+  await expect(captions).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => captionWorkers(asha).length).toBe(0);
+  await expect(asha.locator("#subtitles p:visible")).toHaveCount(0);
+  await captions.click();
+  await expect(line).toContainText(/screen|budget/i, { timeout: 30_000 });
+
+  // The end of the call turns them off too
+  await button(asha, "End call").click();
+  await expect.poll(() => captionWorkers(asha).length).toBe(0);
+});
+
+test("captions that are turned off while they load do not come back", async ({ context }) => {
+  const [asha] = await start(context, "Nora Sen");
+  await button(asha, "Reactions and more").click();
+  const captions = button(asha, "Captions in English");
+  await captions.click();
+  await expect(asha.getByText(/^(Loading captions|Captions are starting)/)).toBeVisible();
+  await captions.click();
+  await expect.poll(() => captionWorkers(asha).length).toBe(0);
+  await asha.waitForTimeout(3000);
+  expect(captionWorkers(asha).length).toBe(0);
+  await expect(asha.locator("#subtitles p:visible")).toHaveCount(0);
+});
+
+// Everything in the database of the browser, as text
+const onDisk = (page) => page.evaluate(async () => {
+  const ask = (asked) => new Promise((done, fail) => { asked.onsuccess = () => done(asked.result); asked.onerror = fail; });
+  const all = (await ask(indexedDB.open("alap"))).transaction(["calls", "pieces"]);
+  const calls = await ask(all.objectStore("calls").getAll());
+  const pieces = await ask(all.objectStore("pieces").getAll());
+  const text = (data) => new TextDecoder("latin1").decode(data);
+  return { calls: calls.length, pieces: pieces.length, text: JSON.stringify(calls) + [...calls.map(({ about }) => about), ...pieces].map(({ data }) => text(data)).join() };
+});
+
+test("a recording is found by what was said, and only its own account can open it", async ({ context }) => {
+  test.skip(process.platform !== "darwin", "The voice comes from macOS");
+  test.setTimeout(90_000);
+  const [asha, link] = await start(context, "Nora Sen");
+  await button(asha, "Reactions and more").click();
+  await expect(button(asha, "Record this call")).toBeHidden(); // nobody is here yet
+  const lila = await context.newPage();
+  await speak(lila, "Can you share your screen please? I want to see the budget numbers.");
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await videoMoves(main(asha));
+
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Record this call").click();
+  await expect(asha.getByText("You are recording")).toBeVisible();
+  await expect(lila.getByText("Nora Sen is recording")).toBeVisible();
+  await expect(button(lila, "Stop recording")).toBeHidden();
+  // The sign stays when the buttons fade away
+  await expect(lila.locator("#call")).toHaveClass(/still/, { timeout: 10_000 });
+  await expect(lila.locator("#recording")).toHaveCSS("opacity", "1");
+  await expect(asha.locator("#subtitles p", { hasText: "Lila Sen" })).toContainText(/budget numbers/i, { timeout: 40_000 });
+  await asha.waitForTimeout(2500);
+  await button(asha, "Stop recording").click();
+  await expect(lila.getByText("Nora Sen is recording")).toBeHidden();
+  await expect.poll(() => captionWorkers(asha).length).toBe(0); // the captions were only for the transcript
+  await expect.poll(() => asha.workers().length).toBe(0);
+  await button(asha, "End call").click();
+
+  // Search
+  await button(asha, "Search your calls").click();
+  const find = asha.getByRole("textbox", { name: "Search your calls" });
+  await find.fill("elephant");
+  await expect(asha.getByText("No calls found.")).toBeVisible();
+  await find.fill("budget");
+  await expect(asha.locator("#calls .said")).toContainText(/Lila Sen: .*budget/i);
+  await asha.getByRole("button", { name: /^Watch the recording/ }).click();
+
+  // Play
+  const video = asha.locator("#recorded");
+  await expect(button(asha, "Play")).toBeEnabled({ timeout: 15_000 });
+  expect(await video.evaluate((v) => v.duration)).toBeGreaterThan(4);
+  await expect(asha.locator("#transcript .found")).toContainText(/budget/i);
+  await button(asha, "Play").click();
+  await videoMoves(video);
+  await asha.locator("#transcript a").first().click();
+  await expect.poll(() => video.evaluate((v) => v.videoWidth)).toBe(1280);
+  const loud = await video.evaluate(async (v) => {
+    const audio = new AudioContext();
+    const meter = audio.createAnalyser();
+    audio.createMediaElementSource(v).connect(meter);
+    v.currentTime = 0;
+    await v.play();
+    const wave = new Float32Array(meter.fftSize);
+    let most = 0;
+    for (let n = 0; n < 60; n++) {
+      await new Promise((done) => setTimeout(done, 100));
+      meter.getFloatTimeDomainData(wave);
+      most = Math.max(most, ...wave);
+    }
+    return most;
+  });
+  expect(loud).toBeGreaterThan(0.05);
+
+  // On the disk, nothing can be read
+  const disk = await onDisk(asha);
+  expect(disk.calls).toBe(1);
+  expect(disk.pieces).toBeGreaterThan(1);
+  for (const word of ["Lila", "Nora", "budget", "webm", "OpusHead"]) expect(disk.text).not.toContain(word);
+
+  // Another account in the same browser sees nothing, and cannot open it with its own key
+  const omar = await open(context, "Omar Ali");
+  await button(omar, "Search your calls").click();
+  await expect(omar.locator("#calls li")).toHaveCount(1); // the call itself is still in the list of this browser
+  await expect(omar.getByRole("button", { name: /^Watch the recording/ })).toHaveCount(0);
+  const stolen = await omar.evaluate(async () => {
+    const recordings = await import("/recordings.js");
+    const id = await new Promise((done) => {
+      indexedDB.open("alap").onsuccess = ({ target }) =>
+        (target.result.transaction("calls").objectStore("calls").getAllKeys().onsuccess = ({ target }) => done(target.result[0]));
+    });
+    return { list: (await recordings.list()).length, video: await recordings.video({ id, type: "video/webm" }).then(() => "open", () => "locked") };
+  });
+  expect(stolen).toEqual({ list: 0, video: "locked" });
+
+  // The right account still has it after a new login, and can delete it
+  const again = await open(context, "Nora Sen");
+  await again.getByRole("button", { name: /^Watch the recording/ }).click();
+  await expect(button(again, "Play")).toBeEnabled({ timeout: 15_000 });
+  await button(again, "Delete this recording").click();
+  await button(again, "Keep it").click();
+  await button(again, "Delete this recording").click();
+  await button(again, "Delete it for good").click();
+  await expect(again.getByRole("button", { name: /^Watch the recording/ })).toHaveCount(0);
+  expect(await onDisk(again)).toMatchObject({ calls: 0, pieces: 0 });
+});
+
+test("logging out closes an open recording, and the server gives a key only to someone who is logged in", async ({ context, request }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  await join(context, asha, link, "Lila Sen");
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Record this call").click();
+  await asha.waitForTimeout(3000);
+  await button(asha, "End call").click(); // this ends the recording too
+  await asha.getByRole("button", { name: /^Watch the recording/ }).click();
+  await expect(button(asha, "Play")).toBeEnabled({ timeout: 15_000 });
+  await button(asha, "Your account").click();
+  await button(asha, "Log out").click();
+  await expect(asha.locator("#recorded")).not.toHaveAttribute("src");
+  await button(asha, "Continue with Google").click(); // the test logs in as someone else
+  await expect(button(asha, "Start a call")).toBeVisible();
+  await expect(asha.getByText("Recent Calls")).toBeHidden();
+  const other = await request.post("/recording-key", { headers: { origin: "https://evil.com", authorization: "Bearer Nora Sen" } });
+  expect(other.status()).toBe(403);
+});
+
+test("a phone shows your photo with You, not your name, and the first page tells about encryption", async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: "http://localhost:5174", permissions: ["camera", "microphone"], viewport: { width: 375, height: 700 } });
+  await context.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  const page = await open(context, "Nora Sen");
+  await expect(page.locator("#home").getByText("Calls are end-to-end encrypted")).toBeVisible();
+  await button(page, "Start a call").click();
+  await expect(page.getByText("Waiting for someone to join")).toBeVisible();
+  await expect(page.locator("#bar-photo")).toBeVisible();
+  await expect(page.locator("#is-you")).toBeVisible();
+  await expect(page.locator(".bar").getByText("Nora Sen")).toBeHidden();
+  for (const width of [430, 375, 360, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    expect(await page.locator(".bar").evaluate((bar) => bar.querySelector("#end").getBoundingClientRect().right <= bar.getBoundingClientRect().right)).toBe(true);
+  }
+  await context.close();
+  const guest = await browser.newPage({ baseURL: "http://localhost:5174" });
+  await guest.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  await guest.goto("/");
+  await expect(guest.locator("#login").getByText("Calls are end-to-end encrypted")).toBeVisible();
+  await guest.close();
 });

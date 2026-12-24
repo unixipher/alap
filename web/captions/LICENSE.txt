@@ -1,0 +1,10 @@
+These files turn speech into text, on the device of the person who reads the captions.
+
+- engine.js, recognizer.js and english/engine.wasm are sherpa-onnx 2.0.4, by the next-gen Kaldi team: Apache License 2.0,
+  https://github.com/k2-fsa/sherpa-onnx. They come from the npm package sherpa-onnx.
+  We changed engine.js so that it runs in browsers: it does not use the files and paths of Node.js, and worker.js
+  gives it the program of engine.wasm.
+- The other files in english/ are the community model Kroko ASR for English, by Banafo: CC BY-SA,
+  https://huggingface.co/Banafo/Kroko-ASR. We did not change them.
+
+../../get-captions.sh loads what is in english/.

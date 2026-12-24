@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use aws_lc_rs::hmac;
 use axum::{
     Json, Router,
     extract::{
@@ -23,7 +24,7 @@ use axum::{
     },
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{Html, IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use login::Login;
 use media::Command;
@@ -46,6 +47,7 @@ struct App {
     rooms: Mutex<Rooms>,
     media: UnboundedSender<Command>,
     clerk_key: Option<String>,
+    recording_secret: Option<String>,
     login: Option<Login>,
     next_connection: AtomicU64,
 }
@@ -61,8 +63,12 @@ async fn main() {
     if login.is_none() {
         eprintln!("Nobody can log in yet: put CLERK_PUBLISHABLE_KEY in the file .env");
     }
+    let recording_secret = env::var("RECORDING_SECRET").ok().filter(|secret| secret.len() >= 32);
+    if recording_secret.is_none() {
+        eprintln!("Nobody can record: put RECORDING_SECRET in the file .env, with at least 32 letters");
+    }
     let media = start_media();
-    let app = Arc::new(App { rooms: Default::default(), media, clerk_key, login, next_connection: AtomicU64::new(1) });
+    let app = Arc::new(App { rooms: Default::default(), media, clerk_key, recording_secret, login, next_connection: AtomicU64::new(1) });
 
     let minute = app.clone();
     tokio::spawn(async move {
@@ -79,6 +85,7 @@ async fn main() {
     let router = Router::new()
         .route("/ws", get(connect))
         .route("/settings.json", get(settings))
+        .route("/recording-key", post(recording_key))
         .fallback_service(
             ServeDir::new(web)
                 .append_index_html_on_directories(false)
@@ -119,6 +126,26 @@ fn own_ip() -> Option<IpAddr> {
 
 async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
     Json(json!({ "clerkKey": app.clerk_key }))
+}
+
+/// Recordings stay in the browser, locked with this key. We give it only to the account that made them, so nobody
+/// else who uses that browser can open them. We never get the recordings.
+async fn recording_key(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Vec<u8>, StatusCode> {
+    let text = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok()).unwrap_or_default();
+    let secret = app.recording_secret.as_deref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    let origin = text(header::ORIGIN);
+    if origin.split_once("://").map(|(_, host)| host) != Some(text(header::HOST)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let token = text(header::AUTHORIZATION).strip_prefix("Bearer ").unwrap_or_default();
+    let user = check(&app, token, origin).await.ok_or(StatusCode::UNAUTHORIZED)?;
+    Ok(key_of(secret, &user))
+}
+
+/// Always the same key for the same account. It changes when the secret changes, and then old recordings stay locked.
+fn key_of(secret: &str, user: &str) -> Vec<u8> {
+    let secret = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    hmac::sign(&secret, format!("alap recordings {user}").as_bytes()).as_ref().to_vec()
 }
 
 /// Links such as /AbX4 show the same page as the home page.
@@ -252,6 +279,15 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_account_has_its_own_recording_key() {
+        let key = key_of("secret", "user_1");
+        assert_eq!(key.len(), 32);
+        assert_eq!(key, key_of("secret", "user_1"));
+        assert_ne!(key, key_of("secret", "user_2"));
+        assert_ne!(key, key_of("other secret", "user_1"));
+    }
 
     #[test]
     fn shared_links_show_the_logo() {

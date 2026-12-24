@@ -28,6 +28,7 @@ export class Lock {
     else this.worker = new Worker("/lock-worker.js", { type: "module" });
     this.people = new Map(); // id -> { key, shared }
     this.early = new Map(); // keys from people we have not heard of yet
+    this.earlyChats = []; // and their chat messages, such as just after our line broke
     this.number = 0;
     this.used = false; // somebody has our key
     this.code = "";
@@ -110,6 +111,9 @@ export class Lock {
         this.early.delete(id);
         if (data) await this.unpack(id, person, data);
       }
+      const chats = this.earlyChats;
+      this.earlyChats = [];
+      for (const { from, data, next } of chats) this.openChat(from, data, next);
     });
   }
 
@@ -170,7 +174,10 @@ export class Lock {
   openChat(from, data, next) {
     return this.next(async () => {
       const person = this.people.get(from);
-      if (!person) return;
+      if (!person) {
+        if (this.earlyChats.length < 20) this.earlyChats.push({ from, data, next });
+        return;
+      }
       const all = bytes(data);
       const iv = all.subarray(0, 12);
       const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: CHAT }, person.shared.in, all.subarray(12));

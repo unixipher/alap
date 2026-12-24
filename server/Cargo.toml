@@ -11,6 +11,7 @@ test-login = []
 strip = true
 
 [dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false }
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
 dotenvy = "0.15.7"

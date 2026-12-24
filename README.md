@@ -10,11 +10,14 @@ Simple video calls in the browser. Log in with Google, start a call, and send th
 1. Make a file `.env` with `CLERK_PUBLISHABLE_KEY=` and your key from Clerk.
 2. Run `./start.sh` and open http://localhost:5173
 
+The first time, it also loads the files for live captions with `./get-captions.sh`. They are too big for git, so put `web/captions/english/` on your server too.
+
 ## Settings
 
 | Name | Meaning |
 |---|---|
 | `CLERK_PUBLISHABLE_KEY` | From Clerk Dashboard > API keys. `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` works too. The secret key is not needed. |
+| `RECORDING_SECRET` | At least 32 random letters, for the keys of recordings. `./start.sh` makes one. Keep a copy: when it changes, nobody can open old recordings any more. Without it, nobody can record. |
 | `ADDRESS` | Where the server listens. Normally `127.0.0.1:5173`. |
 | `MEDIA_PORT` | The UDP port for video and sound. Normally `5180`. On a real server, open it in the firewall. |
 | `MEDIA_IP` | The address where browsers find that port. Normally the address of this computer in your network. On a real server, its public address. |
@@ -31,6 +34,8 @@ It must pass on WebSockets and keep the `Host` header.
 - All video goes through the server, so it needs good internet: for each person up to about 15 Mbit/s in and 25 Mbit/s out.
 - Calls are end-to-end encrypted: the browsers lock video and sound for each other, and the server cannot open them. It still knows who is in a call, when, how loud they are, and their reactions. The keys go through the server too, locked. To be sure that it does not cheat, compare the security code in the smiley menu.
 - In the chat, you choose who gets each message: everyone, or one person. Messages are end-to-end encrypted too, and the server cannot tell what they say or whether they are private. They are not saved: people who join later do not see older messages, and they are gone when you leave or load the page again.
+- Live captions are in English, and only on computers. They are off until you turn them on in the smiley menu, and only you see them. Your device makes them from the voices it receives, so no other service hears the call. The first time, they load 88 MB, which stays on your disk. They need 200 to 300 MB of memory while they are on, and free it when you turn them off or leave the call. They come from sherpa-onnx (Apache License 2.0) and the model Kroko ASR by Banafo (CC BY-SA), see `web/captions/LICENSE.txt`.
+- On computers, you can record a call in the smiley menu. Everyone sees who records, all the time. The video, the sound and a transcript from the captions stay in your browser, never on the server, about 700 MB for an hour. On the first page you can search for names and for what was said. Recordings are locked with a key of your account, which the server gives only to that account, so nobody else who uses the browser can open them. Moving to another Clerk application gives everyone a new account, and old recordings stay locked. Clearing the data of the browser deletes recordings, and Safari may do that after a week without a visit, so save a copy of what you need. A saved copy is a normal file and is not locked.
 - Background blur is off until you choose low, medium or high in the smiley menu. It happens on your device, needs about 80 MB more memory while it is on, and frees it when you turn it off. `web/blur/` has what finds you in the picture, made by Google (Apache License 2.0). Browsers that cannot do it do not show it.
 - Screen sharing and picture in picture are only for computers, as browsers on phones and tablets do not have them.
 - Dark mode follows your device until you choose in your account at the top right, or in the smiley menu during a call.

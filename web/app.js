@@ -4,9 +4,14 @@
 
 import { canBlur } from "./blur.js";
 import { Call, openCamera, SLOTS } from "./call.js";
+import { Captions } from "./captions.js";
 import * as chat from "./chat.js";
+import { initials, paint } from "./paint.js";
 import * as account from "./login.js";
 import * as sound from "./sound.js";
+import * as watch from "./watch.js";
+import { Recorder, canRecord } from "./record.js";
+import * as recordings from "./recordings.js";
 import * as rooms from "./rooms.js";
 
 let small = null; // the small window, when the call is in it
@@ -19,6 +24,12 @@ let stopWatching = null;
 let busy = false;
 
 // ---------- small helpers ----------
+
+// An iPad says it is a Mac, but no Mac has a touch screen. An Android tablet can say it is a Linux computer,
+// but those have a mouse or a touchpad, even with a touch screen.
+const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  || (/Linux/.test(navigator.userAgent) && matchMedia("(pointer: coarse)").matches);
 
 function show(page) {
   document.body.dataset.page = page;
@@ -36,29 +47,6 @@ function icon(button, name, label, pressed) {
   button.setAttribute("aria-label", label);
   button.title = label;
   if (pressed !== undefined) button.setAttribute("aria-pressed", pressed);
-}
-
-const HUES = [18, 345, 288, 258, 222, 198, 172]; // colors that white letters are easy to read on
-
-// "Asha Sen" becomes "AS".
-function initials(name) {
-  const words = name.trim().split(/\s+/);
-  const letters = words.length > 1 ? [words[0], words.at(-1)] : words;
-  return letters.map((word) => [...word][0] ?? "").join("").toUpperCase() || "?";
-}
-
-// A colored circle with the initials, or the photo from Google.
-function paint(element, name, photo) {
-  let sum = 0;
-  for (const letter of name) sum = (sum * 31 + letter.codePointAt(0)) % 9973;
-  element.style.setProperty("--hue", HUES[sum % HUES.length]);
-  element.textContent = initials(name);
-  if (!photo) return;
-  const image = new Image();
-  image.alt = "";
-  image.referrerPolicy = "no-referrer";
-  image.onload = () => element.replaceChildren(image);
-  image.src = photo;
 }
 
 // Runs a button that takes a moment, and ignores more clicks until it is done.
@@ -158,6 +146,7 @@ function openFirstPage() {
 }
 
 function goHome() {
+  watch.close();
   forgetLink();
   drawRecent();
   show("home");
@@ -178,10 +167,13 @@ $("by-id").onsubmit = (event) => {
 
 // ---------- recent calls ----------
 //
-// They are saved only in this browser: [{ id, names, at }]
+// They are saved only in this browser: [{ id, names, at }]. Recordings are saved separately, see recordings.js.
 
 const FEW = 3;
+const HALF_DAY = 12 * 3600_000; // a call with the same link after this long is another call
 let allCalls = false;
+let recorded = []; // the recordings of this account
+let shown = 0;
 
 function recentCalls() {
   try {
@@ -192,25 +184,72 @@ function recentCalls() {
 }
 
 function remember(id, names) {
-  const old = recentCalls().find((past) => past.id === id && Date.now() - past.at < 12 * 3600_000);
+  const old = recentCalls().find((past) => past.id === id && Date.now() - past.at < HALF_DAY);
   const everyone = [...new Set([...(old?.names ?? []), ...names])];
   const others = recentCalls().filter((past) => past !== old && past.id !== id);
   localStorage.recent = JSON.stringify([{ id, names: everyone, at: old?.at ?? Date.now() }, ...others].slice(0, 20));
 }
 
+const dayOf = (at) => {
+  const day = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return `${day} \u2022 ${new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+};
+
+// Calls and recordings in one list. A call that was recorded is there once, and more recordings of it have their own line.
+function pastCalls() {
+  const left = [...recorded];
+  const calls = recentCalls().map((past) => {
+    const n = left.findLastIndex(({ room, at }) => room === past.id && at >= past.at - 60_000 && at - past.at < HALF_DAY);
+    return { ...past, recording: n < 0 ? null : left.splice(n, 1)[0] };
+  });
+  return [...calls, ...left.map((recording) => ({ names: recording.names, at: recording.at, recording }))].sort((a, b) => b.at - a.at);
+}
+
+// Every word must be in the names, the day, or one line of the transcript.
+function search(calls, text) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return calls;
+  const has = (where) => words.every((word) => where.toLowerCase().includes(word));
+  return calls.flatMap((past) => {
+    const line = past.recording?.lines.find((line) => has(`${line.name} ${line.text}`));
+    const found = line && words.some((word) => line.text.toLowerCase().includes(word)) ? line : null;
+    return found || has(`${list(past.names)} ${dayOf(past.at)}`) ? [{ ...past, line: found }] : [];
+  });
+}
+
+// A long line starts just before the first word that was found.
+function around(text, wanted) {
+  const all = text.toLowerCase();
+  const at = Math.min(...wanted.toLowerCase().split(/\s+/).filter(Boolean).map((word) => all.indexOf(word)).filter((n) => n >= 0));
+  const from = at > 40 ? text.lastIndexOf(" ", at - 25) + 1 : 0;
+  return from ? `...${text.slice(from)}` : text;
+}
+
 function drawRecent() {
-  const calls = recentCalls();
-  $("recent").hidden = !calls.length;
+  const all = pastCalls();
+  const calls = allCalls ? search(all, $("find").value) : all.slice(0, FEW);
+  shown = all.length;
+  $("recent").hidden = !all.length;
   $("home").classList.toggle("all", allCalls);
-  $("calls").replaceChildren(...calls.slice(0, allCalls ? undefined : FEW).map(({ id, names, at }) => {
+  $("finder").hidden = !allCalls;
+  $("open-find").hidden = allCalls;
+  $("nothing").hidden = calls.length > 0;
+  $("calls").replaceChildren(...calls.map(({ id, names, at, recording, line }) => {
     const row = $("past-call").content.cloneNode(true).firstElementChild;
-    row.querySelector("strong").textContent = list(names);
-    const day = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-    const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-    row.querySelector(".quiet").textContent = `${day} • ${time}`;
-    const button = row.querySelector("button");
-    button.setAttribute("aria-label", `Join again: ${list(names)}`);
-    whenPressed(button, () => enter(id, "back"), explain);
+    const title = list(names);
+    row.querySelector("strong").textContent = title;
+    row.querySelector(".quiet").textContent = dayOf(at) + (recording ? ` \u2022 Recorded ${watch.time(recording.seconds)}` : "");
+    const said = row.querySelector(".said");
+    said.hidden = !line;
+    if (line) said.textContent = `${line.name}: ${around(line.text, $("find").value)}`;
+    row.classList.toggle("recorded", Boolean(recording));
+    const [play, again] = row.querySelectorAll("button");
+    play.hidden = !recording;
+    play.setAttribute("aria-label", `Watch the recording: ${title}`);
+    play.onclick = () => openRecording(recording, title, line);
+    again.parentElement.hidden = !id;
+    again.setAttribute("aria-label", `Join again: ${title}`);
+    whenPressed(again, () => enter(id, "back"), explain);
     return row;
   }));
   fitRecent();
@@ -221,7 +260,7 @@ function fitRecent() {
   const home = $("home");
   const rows = [...$("calls").children];
   rows.forEach((row) => (row.hidden = false));
-  $("view-all").hidden = allCalls || recentCalls().length <= FEW;
+  $("view-all").hidden = allCalls || shown <= FEW;
   if (allCalls) return;
   while (rows.length && home.scrollHeight > home.clientHeight) {
     rows.pop().hidden = true;
@@ -231,10 +270,58 @@ function fitRecent() {
 addEventListener("resize", fitRecent);
 document.fonts?.ready.then(fitRecent);
 
-$("view-all").querySelector("button").onclick = () => {
-  allCalls = true;
+function showAll(yes) {
+  allCalls = yes;
+  $("find").value = "";
   drawRecent();
-};
+}
+$("view-all").querySelector("button").onclick = () => showAll(true);
+$("open-find").onclick = () => { showAll(true); $("find").focus(); };
+$("close-find").onclick = () => { showAll(false); $("open-find").focus(); };
+$("find").oninput = drawRecent;
+$("find").onkeydown = ({ key }) => key === "Escape" && $("close-find").click();
+
+// ---------- recordings ----------
+
+let mayRecord = false;
+
+// Only the account that made a recording gets the key for it.
+async function unlockRecordings() {
+  const mine = me;
+  try {
+    mayRecord = false;
+    mayRecord = (await recordings.unlock()) && canRecord && !isMobile;
+    await loadRecordings();
+  } catch (error) {
+    console.warn("Recordings:", error);
+  }
+  if (me === mine) $("record-option").hidden = !mayRecord;
+}
+
+async function loadRecordings() {
+  const mine = me;
+  const found = await recordings.list();
+  if (me !== mine) return;
+  recorded = found;
+  if (document.body.dataset.page === "home") drawRecent();
+}
+
+function lockRecordings() {
+  recordings.forget();
+  recorded = [];
+  mayRecord = false;
+  watch.close();
+}
+
+function openRecording(recording, title, line) {
+  show("watch");
+  watch.open(recording, title, dayOf(recording.at), line, async (wasDeleted) => {
+    watch.close();
+    show("home");
+    if (wasDeleted) await loadRecordings();
+    drawRecent();
+  });
+}
 
 // "Asha", "Asha and Ravi", "Asha, Ravi and Mina"
 const list = (names) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
@@ -385,12 +472,13 @@ function setState(state) {
   slots.forEach(({ element }) => (element.hidden = true));
   clearInterval(clock);
   since = 0;
-  if (state === "waiting") setPerson(me.name, "Your camera", me.photo);
+  if (state === "waiting") setPerson(me.name, "Your camera", me.photo, true);
   if (state === "asking") $("status").textContent = "Asking to join...";
 }
 
 // The bar at the bottom shows who is on the big picture.
-function setPerson(name, status, photo) {
+function setPerson(name, status, photo, isMe = false) {
+  $("bar-photo").closest(".bar").classList.toggle("me", isMe);
   if ($("name").textContent !== name) paint($("bar-photo"), name, photo);
   $("name").textContent = name;
   $("status").textContent = status;
@@ -425,8 +513,13 @@ function drawPeople(people, main) {
       wait(`${list(lastNames)} left. Your link still works.`);
     }
     lastNames = [];
+    drawRecording();
+    // They may come back soon, such as when your own line broke. An empty call needs no recording.
+    alone ??= setTimeout(stopRecording, 60_000);
     return;
   }
+  clearTimeout(alone);
+  alone = null;
   const change = changeOf(people);
   if (change) sound.play(change);
   lastNames = people.map(({ name }) => name);
@@ -476,6 +569,7 @@ function drawPeople(people, main) {
     if (big) setPerson(person.name, person.paused ? "Slow connection, video paused" : count);
   });
   // With three people, you are a small picture on the others. With more, you have a tile of your own.
+  drawRecording();
   $("you").style.gridArea = "";
   if (view === "strip") tiles.unshift($("you"));
   else if (tiles.length > 2) tiles.push($("you"));
@@ -517,12 +611,14 @@ async function openCall(name) {
   worked = false;
   lastNames = [];
   lastPeople = [];
+  drawRecording();
   const mine = (call = new Call(stream, {
     track(number, track) {
       const { element, stream } = slots[number];
       for (const old of stream.getTracks()) if (old.kind === track.kind) stream.removeTrack(old);
       stream.addTrack(track);
       element.querySelector("video").srcObject = stream;
+      feedSounds();
     },
     connected() {
       worked = true;
@@ -541,6 +637,7 @@ async function openCall(name) {
     secret: (to, data) => room?.send({ type: "secret", to, data }),
     changed() {
       room?.send({ type: "state", state: mine.state });
+      feedSounds();
       drawButtons();
     },
   }));
@@ -548,7 +645,7 @@ async function openCall(name) {
     if (!room?.send({ type: "chat", to, data })) throw new Error("No line to the server");
   }));
   setState("connecting");
-  setPerson(name ?? me.name, name ? "Connecting..." : "Your camera", name ? null : me.photo);
+  setPerson(name ?? me.name, name ? "Connecting..." : "Your camera", name ? null : me.photo, !name);
   showLink(false);
   $("open-link").hidden = true;
   $("ask-text").textContent = `${name ?? "Someone"} will let you in soon.`;
@@ -564,6 +661,7 @@ async function openCall(name) {
 
 // Stops everything and frees the memory.
 function leave() {
+  stopRecording(); // first, while everything is still there
   call?.stopAsking?.();
   call?.end();
   room?.close();
@@ -579,6 +677,7 @@ function leave() {
   }
   document.title = "Alap";
   chat.end();
+  stopCaptions();
   clearInterval(clock);
   since = 0;
   toggleMenu(false);
@@ -748,6 +847,167 @@ for (const button of $("levels").querySelectorAll("button")) {
 }
 canBlur().then((yes) => ($("blur-option").hidden = !yes));
 
+// ---------- live captions ----------
+
+const canCaption = !isMobile && "AudioWorkletNode" in window; // a phone may not have enough memory
+const YOU = SLOTS; // your place, after those of the others
+const LINES = 3;
+let captions = null;
+let lines = new Map(); // place -> { element, said, timer }
+
+function drawCaptions(note = "") {
+  $("captions").setAttribute("aria-pressed", Boolean(captions));
+  $("captions-note").textContent = note;
+  $("captions-note").hidden = !note;
+}
+
+async function startCaptions() {
+  const mine = (captions = new Captions({
+    loaded: (percent) => captions === mine && drawCaptions(`Loading captions, only this once: ${percent}%`),
+    text: showCaption,
+    broken() {
+      if (captions !== mine) return;
+      stopCaptions();
+      drawCaptions("Captions do not work now. Please try again later.");
+      setTimeout(() => captions || drawCaptions(), 5000);
+    },
+  }));
+  drawCaptions("Captions are starting...");
+  feedSounds();
+  await mine.start().catch((error) => console.warn(error));
+  if (captions === mine) drawCaptions();
+}
+
+function stopCaptions() {
+  captions?.stop();
+  captions = null;
+  for (const place of [...lines.keys()]) removeCaption(place);
+  drawCaptions();
+}
+
+// The captions and the recording both need to hear everyone.
+function feedSounds() {
+  for (const ear of [captions, recorder]) {
+    if (!ear) continue;
+    slots.forEach(({ stream }, place) => ear.setTrack(place, stream.getAudioTracks()[0]));
+    ear.setTrack(YOU, call?.sound);
+  }
+}
+
+// One line for each person who speaks. It grows while they do, and goes away a moment after.
+function showCaption(place, text, isEnd) {
+  const name = place === YOU ? "You" : slots[place].name;
+  recorder?.hear(place, place === YOU ? me.name : name, text, isEnd);
+  if (lines.has(place) && lines.get(place).name !== name) removeCaption(place); // someone else is there now
+  let line = lines.get(place);
+  if (!line) {
+    const element = document.createElement("p");
+    const [who, words] = [document.createElement("strong"), document.createElement("span")];
+    who.textContent = name;
+    element.append(who, words);
+    lines.set(place, (line = { name, element, words, said: "" }));
+    $("subtitles").append(element);
+    if (lines.size > LINES) removeCaption(lines.keys().next().value);
+  }
+  const all = `${line.said} ${text}`.trim();
+  line.words.firstElementChild?.remove();
+  line.words.append(Object.assign(document.createElement("span"), { textContent: all }));
+  if (isEnd) line.said = all.slice(-200).replace(/^\S*\s/, (cut) => (all.length > 200 ? "" : cut));
+  clearTimeout(line.timer);
+  line.timer = setTimeout(() => removeCaption(place), isEnd ? 4000 : 8000);
+}
+
+function removeCaption(place) {
+  const line = lines.get(place);
+  clearTimeout(line?.timer);
+  line?.element.remove();
+  lines.delete(place);
+}
+
+$("captions").onclick = () => {
+  captionsForRecording = false; // now it is your own choice
+  if (captions) stopCaptions();
+  else startCaptions();
+};
+$("captions-option").hidden = !canCaption;
+
+// ---------- recording ----------
+//
+// The video and the transcript stay in this browser, locked with a key of your account.
+
+let recorder = null;
+let captionsForRecording = false; // the transcript needs them, so they go when the recording ends
+let alone = null;
+
+function peopleNow() {
+  const others = lastPeople.map(({ slot, name, picture, paused }) => {
+    const { element, stream } = slots[slot];
+    const video = picture === "off" || paused || !stream.getVideoTracks().length ? null : element.querySelector("video");
+    return { name, video, isScreen: picture === "screen" };
+  });
+  return [...others, { name: me?.name ?? "", video: call?.picture ? $("mine") : null, isScreen: Boolean(call?.screen) }];
+}
+
+function startRecording() {
+  if (recorder || !since || !mayRecord) return;
+  call.recording = true;
+  call.on.changed(); // the others know it before it starts
+  navigator.storage?.persist?.().catch(() => {}); // asks the browser not to delete them by itself
+  try {
+    recorder = new Recorder({
+      room: roomInLink(),
+      names: lastNames,
+      people: peopleNow,
+      broken() {
+        stopRecording();
+        drawCaptions("The recording stopped. This device may be full.");
+        setTimeout(drawCaptions, 6000);
+      },
+    });
+  } catch (error) {
+    call.recording = false;
+    call.on.changed();
+    throw error;
+  }
+  if (canCaption && !captions) {
+    captionsForRecording = true;
+    startCaptions();
+  }
+  feedSounds();
+  drawRecording();
+}
+
+function stopRecording() {
+  clearTimeout(alone);
+  alone = null;
+  if (!recorder) return;
+  const old = recorder;
+  recorder = null;
+  old.info.names = [...new Set([...old.info.names, ...lastNames])];
+  old.stop().then(loadRecordings).catch((error) => console.warn(error));
+  if (captionsForRecording) stopCaptions();
+  captionsForRecording = false;
+  if (call) {
+    call.recording = false;
+    call.on.changed();
+  }
+  drawRecording();
+}
+
+// Everyone sees who records, all the time.
+function drawRecording() {
+  const names = lastPeople.filter(({ recording }) => recording).map(({ name }) => name);
+  if (recorder) names.unshift("You");
+  $("recording").hidden = !names.length;
+  const text = names.length ? `${list(names)} ${names.length > 1 || recorder ? "are" : "is"} recording` : "";
+  if ($("recording-by").textContent !== text) $("recording-by").textContent = text;
+  $("stop-recording").hidden = !recorder;
+  $("record").setAttribute("aria-pressed", Boolean(recorder));
+}
+
+$("stop-recording").onclick = stopRecording;
+whenPressed($("record"), () => (recorder ? stopRecording() : startRecording()));
+
 function drawSounds() {
   const on = sound.wantsSounds();
   $("sounds").setAttribute("aria-pressed", on);
@@ -770,11 +1030,6 @@ let opening = false;
 let openedItself = false;
 const floating = $("floating");
 const hasWindows = "documentPictureInPicture" in window;
-// An iPad says it is a Mac, but no Mac has a touch screen. An Android tablet can say it is a Linux computer,
-// but those have a mouse or a touchpad, even with a touch screen.
-const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent)
-  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
-  || (/Linux/.test(navigator.userAgent) && matchMedia("(pointer: coarse)").matches);
 // Browsers on phones and tablets cannot share the screen. Some have the function anyway, but it always fails.
 const canShare = !isMobile && Boolean(navigator.mediaDevices?.getDisplayMedia);
 const canFloat = !isMobile && (hasWindows || document.pictureInPictureEnabled);
@@ -978,6 +1233,8 @@ $("call").addEventListener("click", playAll);
 account.onUser((user) => {
   me = user;
   $("me").hidden = !me;
+  if (call) leave(); // someone else is here now
+  lockRecordings();
   if (!me) {
     leave();
     $("login-text").textContent = roomInLink()
@@ -991,6 +1248,7 @@ account.onUser((user) => {
   $("account-email").textContent = me.email;
   say("");
   openFirstPage();
+  unlockRecordings();
 }).catch((error) => {
   show("login");
   explain(error);
