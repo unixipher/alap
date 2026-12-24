@@ -80,6 +80,27 @@ function explain(error) {
   say(error.constructor === Error ? error.message : "Something went wrong. Please try again.");
 }
 
+// ---------- dark mode ----------
+//
+// It follows the device until you choose. index.html sets it first, before anything is drawn.
+
+const deviceIsDark = matchMedia("(prefers-color-scheme: dark)");
+
+function drawTheme() {
+  const theme = localStorage.theme ?? (deviceIsDark.matches ? "dark" : "light");
+  const isDark = theme === "dark";
+  for (const page of [document, small?.document]) if (page) page.documentElement.dataset.theme = theme;
+  document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.body).getPropertyValue("--canvas").trim();
+  icon($("theme"), isDark ? "sun" : "moon", isDark ? "Light mode" : "Dark mode");
+  $("dark").setAttribute("aria-pressed", isDark);
+}
+$("theme").onclick = $("dark").onclick = () => {
+  localStorage.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  drawTheme();
+};
+deviceIsDark.onchange = drawTheme;
+drawTheme();
+
 // ---------- account ----------
 
 function toggleAccount(open) {
@@ -578,7 +599,7 @@ function drawButtons() {
   icon($("quiet"), "wave", "Noise cancellation", call.quiet);
   for (const button of $("levels").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.level === call.blur);
   $("sharing").hidden = !screen;
-  $("share").hidden = Boolean(screen) || !navigator.mediaDevices.getDisplayMedia; // phones cannot share
+  $("share").hidden = Boolean(screen) || !canShare;
   const { picture } = call;
   const mine = $("mine");
   mine.classList.toggle("mirror", !screen && call.facing === "user");
@@ -738,8 +759,13 @@ let opening = false;
 let openedItself = false;
 const floating = $("floating");
 const hasWindows = "documentPictureInPicture" in window;
-// Only on computers. An iPad says it is a Mac, but no Mac has a touch screen.
-const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+// An iPad says it is a Mac, but no Mac has a touch screen. An Android tablet can say it is a Linux computer,
+// but those have a mouse or a touchpad, even with a touch screen.
+const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  || (/Linux/.test(navigator.userAgent) && matchMedia("(pointer: coarse)").matches);
+// Browsers on phones and tablets cannot share the screen. Some have the function anyway, but it always fails.
+const canShare = !isMobile && Boolean(navigator.mediaDevices?.getDisplayMedia);
 const canFloat = !isMobile && (hasWindows || document.pictureInPictureEnabled);
 const isFloating = () => Boolean(small) || document.pictureInPictureElement === floating;
 
@@ -772,6 +798,7 @@ async function moveCallOut() {
   const page = opened.document;
   page.title = "Alap";
   page.documentElement.lang = "en";
+  page.documentElement.dataset.theme = document.documentElement.dataset.theme;
   page.body.dataset.page = "call";
   page.body.className = "small-window";
   // Our styles go in directly, so it looks right at once. The font comes from another site, so it needs a link.

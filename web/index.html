@@ -6,6 +6,8 @@
 <title>Alap</title>
 <meta name="description" content="Simple video calls. Start a call and send the link.">
 <meta name="theme-color" content="#edf1f2">
+<!-- Before anything is drawn, so a dark page never starts white -->
+<script>document.documentElement.dataset.theme = localStorage.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.png">
 <!-- What other apps show when someone shares a link. The server fills in {title} and {site}. -->
@@ -44,6 +46,8 @@
   <symbol id="i-flip" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.5L20 15.5M20 20v-4.5h-4.5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20.5a2.3 2.3 0 0 0 4 0"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a9 9 0 1 0 11 11Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
@@ -52,7 +56,10 @@
 
 <header>
   <div class="brand"><img src="/icon.svg" alt="">Alap</div>
-  <button class="circle small avatar" id="me" aria-label="Your account" aria-expanded="false" hidden></button>
+  <div class="tools">
+    <button class="circle small" id="theme" aria-label="Dark mode"><svg><use href="#i-moon"/></svg></button>
+    <button class="circle small avatar" id="me" aria-label="Your account" aria-expanded="false" hidden></button>
+  </div>
   <section id="account" hidden>
     <span class="avatar big" id="account-photo"></span>
     <strong id="account-name"></strong>
@@ -155,6 +162,7 @@
       </div>
       <label class="option" id="float-option">Picture in picture <button class="circle" id="float" aria-label="Picture in picture"><svg><use href="#i-float"/></svg></button></label>
       <label class="option">Sounds <button class="circle" id="sounds" aria-label="Sounds"><svg><use href="#i-bell"/></svg></button></label>
+      <label class="option">Dark mode <button class="circle" id="dark" aria-label="Dark mode"><svg><use href="#i-moon"/></svg></button></label>
       <div class="option" id="code-option">
         <div><span class="locked"><svg><use href="#i-lock"/></svg>End-to-end encrypted</span>
         <p class="quiet">Everyone sees the same code when nobody is listening in.</p>

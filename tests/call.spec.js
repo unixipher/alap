@@ -769,13 +769,14 @@ test("on a phone, your own picture starts anew when you come back to the page", 
   await context.close();
 });
 
-test("picture in picture is only on computers", async ({ context }) => {
+test("screen sharing and picture in picture are only on computers", async ({ context }) => {
   const [asha, link] = await start(context, "Abir Pal");
   const devices = {
     "Bela Roy": ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Mobile/15E148", 5, false],
     "Chitra Sen": ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/26.0 Safari/605.1.15", 5, false],
     "Dipa Das": ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/159.0.0.0", 0, true],
     "Esha Dey": ["Mozilla/5.0 (Linux; Android 16) Chrome/159.0.0.0 Mobile", 5, false],
+    "Firoz Ali": ["Mozilla/5.0 (X11; Linux x86_64) Chrome/159.0.0.0 Safari/537.36", 5, false], // an Android tablet
   };
   for (const [name, [agent, touches, has]] of Object.entries(devices)) {
     const page = await context.newPage();
@@ -783,11 +784,14 @@ test("picture in picture is only on computers", async ({ context }) => {
       delete window.documentPictureInPicture;
       Object.defineProperty(navigator, "userAgent", { value: agent });
       Object.defineProperty(navigator, "maxTouchPoints", { value: touches });
+      const { matchMedia } = window;
+      window.matchMedia = (query) => (query === "(pointer: coarse)" ? { matches: touches > 0 } : matchMedia(query));
     }, [agent, touches]);
     await page.goto(`${link}?as=${name}`);
     await button(page, "Join the call").click();
     await button(asha, `Allow ${name}`).click();
     await expect(page.locator("#call[data-state=talking]")).toBeVisible();
+    await expect(button(page, "Share your screen")).toBeVisible({ visible: has });
     await button(page, "Reactions and more").click();
     await expect(page.getByText("Noise cancellation")).toBeVisible();
     await expect(page.getByText("Picture in picture")).toBeVisible({ visible: has });
@@ -835,4 +839,27 @@ test("a call that starts with blur never shows the picture without it", async ({
   await expect.poll(() => asha.evaluate(() => window.seen.length), { timeout: 20_000 }).toBeGreaterThan(0);
   expect(await asha.evaluate(() => window.seen.every((name) => name === "MediaStreamTrackGenerator"))).toBe(true);
   await videoMoves(asha.locator("#mine"));
+});
+
+test("dark mode follows the device until you choose, and stays", async ({ context }) => {
+  const theme = (page) => page.evaluate(() => document.documentElement.dataset.theme);
+  const page = await open(context, "Jaya Sen");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect.poll(() => theme(page)).toBe("dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect.poll(() => theme(page)).toBe("light");
+
+  await button(page, "Dark mode").click();
+  expect(await theme(page)).toBe("dark");
+  await expect(page.locator("meta[name=theme-color]")).toHaveAttribute("content", "#0e1214");
+  await page.reload();
+  await expect(button(page, "Light mode")).toBeVisible();
+  expect(await theme(page)).toBe("dark");
+
+  await button(page, "Start a call").click();
+  await button(page, "Reactions and more").click();
+  await expect(button(page, "Dark mode")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Dark mode").click();
+  await expect(button(page, "Dark mode")).toHaveAttribute("aria-pressed", "false");
+  expect(await theme(page)).toBe("light");
 });
