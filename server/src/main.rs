@@ -109,3 +109,19 @@ fn own_ip() -> Option<IpAddr> {
     socket.connect("192.0.2.1:9").ok()?;
     Some(socket.local_addr().ok()?.ip())
 }
+
+async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
+    Json(json!({ "clerkKey": app.clerk_key }))
+}
+
+/// Links such as /AbX4 show the same page as the home page.
+async fn link(uri: Uri, index: String) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    if !is_code(path) && path != "sso-callback" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tokio::fs::read_to_string(index).await {
+        Ok(page) => Html(page).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
