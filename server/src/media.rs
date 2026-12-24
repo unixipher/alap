@@ -191,3 +191,57 @@ impl Clock {
         MediaTime::new(shifted as u64, time.frequency())
     }
 }
+
+fn layer_of(rid: Option<Rid>) -> usize {
+    let name = rid.map(|rid| rid.to_string());
+    LAYERS.iter().position(|layer| Some(*layer) == name.as_deref()).unwrap_or(2)
+}
+
+/// Shares out what the internet of a viewer can carry. The first person is the main one. `now` has the
+/// layers that the viewer has already. With `equal`, everyone is shown in the same size.
+/// Returns a layer and its bitrate for each person, or nothing when there is no room for video.
+fn share(mut left: f64, now: &[Option<usize>], equal: bool) -> Vec<Option<(usize, f64)>> {
+    // One person sends one video, which they fit to this bitrate themselves.
+    if let [now] = now {
+        let enough = left >= LEAST_RATE[0] * if now.is_some() { 0.85 } else { 1.1 };
+        return vec![enough.then_some((2, left))];
+    }
+
+    // First a small picture of everyone, then better ones.
+    let people = now.len();
+    let mut steps: Vec<(usize, usize)> = (0..people).map(|n| (n, 0)).collect();
+    steps.extend((0..if equal { people } else { 1 }).map(|n| (n, 1)));
+    // The full size is only for pictures that are big on the page.
+    match people {
+        1 | 2 if equal => steps.extend([(0, 2), (1, 2)]),
+        3.. if equal && people > 3 => {}
+        _ => steps.push((0, 2)),
+    }
+
+    let mut layers = vec![None; people];
+    for (n, layer) in steps {
+        if n >= people || layers[n] != layer.checked_sub(1) {
+            continue;
+        }
+        let has = if layer == 0 { 0.0 } else { LEAST_RATE[layer - 1] };
+        // Once we have a layer, we do not give it up too easily.
+        let enough = if now[n] >= Some(layer) { 0.85 } else { 1.1 };
+        if left + has >= LEAST_RATE[layer] * enough {
+            left = (left + has - LEAST_RATE[layer]).max(0.0);
+            layers[n] = Some(layer);
+        }
+    }
+
+    // What is left makes the pictures better. The main one gets what the others cannot use.
+    let part = left / people.max(1) as f64;
+    let mut rates: Vec<_> = layers.into_iter().map(|layer| layer.map(|layer| (layer, LEAST_RATE[layer]))).collect();
+    for (layer, rate) in rates.iter_mut().skip(1).flatten() {
+        let more = part.min(MOST_RATE[*layer] - *rate);
+        *rate += more;
+        left -= more;
+    }
+    if let Some(Some((_, rate))) = rates.first_mut() {
+        *rate += left;
+    }
+    rates
+}
