@@ -389,3 +389,23 @@ function drawPeople(people, main) {
   else if (tiles.length > 2) tiles.push($("you"));
   arrange();
 }
+
+// Puts the tiles in rows, with the last row in the middle. Every tile is two columns wide, so a row can
+// move by half a tile.
+let tiles = [];
+const tall = matchMedia("(max-aspect-ratio: 4/5)");
+function arrange() {
+  const { dataset, style } = $("call");
+  if (dataset.view === "one") return;
+  const count = tiles.length;
+  const strip = dataset.view === "strip";
+  const wide = strip ? count : tall.matches ? (count < 3 ? 1 : 2) : count > 6 ? 4 : Math.ceil(Math.sqrt(count));
+  style.setProperty("--columns", strip ? wide : wide * 2);
+  style.setProperty("--rows", Math.ceil(count / wide));
+  tiles.forEach((tile, n) => {
+    const row = Math.floor(n / wide);
+    const inRow = Math.min(wide, count - row * wide);
+    tile.style.gridArea = strip ? `2 / ${n + 2}` : `${row + 1} / ${(n % wide) * 2 + 1 + wide - inRow} / span 1 / span 2`;
+  });
+}
+tall.onchange = arrange;
