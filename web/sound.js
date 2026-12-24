@@ -119,6 +119,34 @@ async function startFilter(microphone, broken) {
   };
 }
 
+// ---------- sharing a tab with its sound ----------
+
+// Puts sounds together in one track.
+export async function mix(tracks) {
+  filters++;
+  const context = open();
+  const result = new MediaStreamAudioDestinationNode(context, { channelCount: 1 });
+  const sources = tracks.map((track) => context.createMediaStreamSource(new MediaStream([track])));
+  for (const source of sources) source.connect(result);
+  const [track] = result.stream.getAudioTracks();
+  let over = false;
+  const stop = () => {
+    if (over) return;
+    over = true;
+    for (const source of sources) source.disconnect();
+    track.stop();
+    filters--;
+    rest();
+  };
+  try {
+    await running(context);
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return { track, stop };
+}
+
 async function running(context) {
   for (let tries = 0; context.state !== "running"; tries++) {
     if (tries === 20 || context.state === "closed") throw new Error("The browser does not play sound yet");

@@ -17,6 +17,7 @@
 [hidden] { display: none !important; }
 
 body {
+  display: flow-root;
   min-height: 100dvh;
   background: var(--canvas);
   color: var(--text);
@@ -24,7 +25,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-h1 { font-weight: 500; font-size: clamp(2.3rem, 6vw, 4rem); line-height: 1.08; letter-spacing: -0.035em; text-wrap: balance; overflow-wrap: anywhere; }
+h1 { font-weight: 500; font-size: clamp(1.7rem, min(5vw + 1rem, 8.5vh), 4rem); line-height: 1.08; letter-spacing: -0.035em; text-wrap: balance; overflow-wrap: anywhere; }
 h1 em { font-style: normal; color: var(--orange-text); }
 h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
 .lead { max-width: 30rem; font-size: 1.1rem; color: var(--quiet); text-wrap: balance; }
@@ -58,7 +59,7 @@ h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
 .tiny { --size: 1.9rem; }
 .small { --size: 2.75rem; }
 .tint { background: #fdeee5; color: var(--orange-text); }
-.huge { --size: 5.5rem; margin-top: 1.6rem; }
+.huge { --size: clamp(3.75rem, 13vh, 5.5rem); margin-top: clamp(0.3rem, 2.5vh, 1.6rem); }
 .main { background: var(--orange); color: #fff; }
 .go { background: var(--green); color: #fff; }
 .stop { background: var(--red); color: #fff; }
@@ -80,17 +81,20 @@ h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
 
 .page, #call { display: none; }
 [data-page="loading"] #loading, [data-page="login"] #login, [data-page="home"] #home, [data-page="join"] #join { display: flex; }
+[data-page="call"] #call, .away[data-page="call"] #away { display: flex; }
 [data-page="call"] #call { display: grid; }
 [data-page="call"] header { display: none; }
 
+/* These pages always fit on the screen. Only when someone makes the text very big, they can scroll. */
 .page {
-  min-height: calc(100dvh - 2 * var(--gap));
+  height: calc(100dvh - 2 * var(--gap));
   margin: var(--gap);
-  padding: 6rem 1.25rem 3.5rem;
+  padding: clamp(4.25rem, 11vh, 6rem) 1.25rem clamp(1rem, 6vh, 3.5rem);
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 0.9rem;
+  justify-content: safe center;
+  gap: clamp(0.3rem, 1.7vh, 0.9rem);
+  overflow-y: auto;
   border-radius: var(--round);
   background: var(--white);
   text-align: center;
@@ -240,6 +244,15 @@ header {
 #code { font-size: 1.05rem !important; font-variant-numeric: tabular-nums; user-select: all; }
 .locked { display: flex; align-items: center; gap: 0.45rem; }
 .locked svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Changing the camera of a phone: the old picture gets soft, and turns into the new one. */
+.person video { transition: filter 0.3s, scale 0.3s; }
+.person.turning video { filter: blur(14px); scale: 1.06; }
+.cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.35s; }
+.turning .cover { opacity: 1; filter: blur(10px); scale: 1.06; animation: soften 0.25s; }
+@keyframes soften { from { filter: none; scale: 1; } }
+#flip svg { transition: rotate 0.5s; }
+.turning #flip { opacity: 1; }
+.turning #flip svg { rotate: -180deg; }
 #flip { --size: 2.3rem; position: absolute; top: 0.4rem; right: 0.4rem; background: var(--white); }
 [data-others="0"] #flip { --size: 3.1rem; top: auto; right: 1rem; bottom: 6.5rem; }
 .reaction { position: absolute; left: 50%; bottom: 14%; z-index: 1; translate: -50%; font-size: clamp(2.2rem, 5vw, 4.5rem); line-height: 1; pointer-events: none; animation: rise 2.4s ease-out both; }
@@ -286,6 +299,42 @@ header {
   .reaction { animation-name: none; }
 }
 
+/* The small window has only the people, and the buttons for the microphone, camera and hanging up. */
+.small-window { background: var(--canvas); }
+.small-window #call { gap: 0.3rem; padding: 0.3rem; --row: 26vh; }
+.small-window .person { border-radius: 1rem !important; }
+.small-window .top, .small-window #link-bar, .small-window .who, .small-window .bar .avatar,
+.small-window :is(#share, #more, #menu, #flip) { display: none; }
+.small-window .bar { width: auto; margin: 0.6rem; padding: 0.3rem; gap: 0.35rem; }
+.small-window .bar .circle { --size: 2.5rem; }
+.small-window #corner { margin: 0.5rem; }
+.small-window :is([data-others="1"], [data-view="grid"][data-others="2"]) #you { width: clamp(4.5rem, 24vw, 9rem); margin: 0.6rem; aspect-ratio: 16 / 10; }
+.small-window .person .avatar { width: 3rem !important; height: 3rem !important; font-size: 1.1rem !important; }
+.small-window .person .pill { padding: 0.1rem 0.6rem; font-size: 0.75rem; }
+.small-window #you .pill { display: none; }
+
 /* The first page has more on it, so it is a little tighter. */
-#home { gap: 0.7rem; padding: 4.5rem 1.25rem 2rem; }
-#home .huge { margin-top: 0.8rem; }
+#home { gap: clamp(0.25rem, 1.4vh, 0.7rem); padding: clamp(4.25rem, 9vh, 5rem) 1.25rem clamp(0.75rem, 3vh, 2rem); }
+#home .huge { margin-top: clamp(0.2rem, 1.5vh, 0.8rem); }
+#home.all #recent { display: flex; flex-direction: column; min-height: 6rem; }
+#home.all #calls { overflow-y: auto; }
+#home > * { flex-shrink: 0; }
+#home.all #recent { flex-shrink: 1; }
+
+/* A phone on its side has little height, so the calls go next to the button. */
+@media (max-height: 30rem) and (min-width: 34rem) {
+  .page, #home { padding: 0.75rem 1.25rem; }
+  .page h1 br, .page:has(.message:not(:empty)) .lead { display: none; }
+  #home:has(#recent:not([hidden])) {
+    display: none;
+    grid-template: repeat(7, auto) / 1fr 1fr;
+    align-content: center;
+    justify-items: center;
+    column-gap: 1.5rem;
+    padding-top: 4rem;
+  }
+  [data-page="home"] #home:has(#recent:not([hidden])) { display: grid; }
+  #home > * { grid-column: 1; }
+  #home > #recent { grid-area: 1 / 2 / -1 / 3; align-self: center; margin: 0; max-height: calc(100dvh - 2 * var(--gap) - 4.75rem); }
+  #home:has(#recent:not([hidden])) h1 { font-size: 1.5rem; }
+}

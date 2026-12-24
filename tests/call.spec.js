@@ -531,6 +531,7 @@ const bePhone = (page) => page.addInitScript(() => {
   navigator.mediaDevices.getUserMedia = async (want) => {
     const stream = await real(want);
     if (!want.video) return stream;
+    await new Promise((done) => setTimeout(done, window.slow ?? 0));
     window.asked.push(want.video.facingMode);
     const [camera] = stream.getVideoTracks();
     camera.stop();
@@ -575,8 +576,19 @@ test("a phone sends upright video, and can switch its camera", async ({ context,
   await expect.poll(() => isUpright(asha, ".person.main video")).toBe(true);
 
   await expect(phone.locator("#mine.mirror")).toHaveCount(1);
+  // The old picture stays until the new one is there, and the others see a soft one meanwhile.
+  await asha.evaluate(() => {
+    window.soft = 0;
+    new MutationObserver(() => (window.soft += document.querySelectorAll(".person.main.turning").length))
+      .observe(document.querySelector(".person.main"), { attributeFilter: ["class"] });
+  });
+  await phone.evaluate(() => { window.slow = 600; });
   await button(phone, "Switch camera").click();
+  await expect(phone.locator("#you.turning .cover")).toBeVisible();
   await expect(phone.locator("#mine.mirror")).toHaveCount(0); // the back camera is not a mirror
+  await expect(phone.locator(".cover")).toHaveCount(0);
+  await expect(asha.locator(".person.main.turning")).toHaveCount(0);
+  expect(await asha.evaluate(() => window.soft)).toBeGreaterThan(0);
   expect(await phone.evaluate(() => window.asked)).toEqual(["user", "environment"]);
   await videoMoves(main(asha));
   await button(phone, "Switch camera").click();
@@ -590,4 +602,129 @@ test("a phone sends upright video, and can switch its camera", async ({ context,
     await phone.screenshot({ path: "alone.png" });
   }
   await pocket.close();
+});
+
+test("the first page fits on every screen without scrolling", async ({ context }) => {
+  const page = await open(context, "Omar Ali");
+  await page.evaluate(() => (localStorage.recent = JSON.stringify(Array.from({ length: 8 }, (_, n) => ({ id: `AbX${n}`, names: ["Mina Roy"], at: Date.now() })))));
+  await page.reload();
+  for (const problem of [false, true]) {
+    if (problem) {
+      await page.getByLabel("Call ID").fill("no");
+      await button(page, "Go to this call").click();
+    }
+    for (const [width, height] of [[1920, 1080], [1280, 600], [768, 1024], [390, 664], [320, 568], [844, 390], [667, 375]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => page.evaluate(() => {
+        const home = document.getElementById("home");
+        return Math.max(document.documentElement.scrollHeight - innerHeight, home.scrollHeight - home.clientHeight);
+      }), `${width}x${height}`).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
+test("the call moves to a small window and back", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await join(context, asha, link, "Omar Ali");
+  // The small window is a page of its own, so look into it from the page that opened it.
+  const inside = (work, value) => asha.evaluate(`(${work})(documentPictureInPicture.window?.document, ${JSON.stringify(value ?? null)})`);
+  const moves = async () => {
+    const count = () => inside((page) => page?.querySelector(".person.main video").getVideoPlaybackQuality().totalVideoFrames ?? 0);
+    const before = await count();
+    await expect.poll(count).toBeGreaterThan(before + 20);
+  };
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Picture in picture").click();
+  await expect(heading(asha, "Your call is in the")).toBeVisible();
+  await moves();
+  const seen = await inside((page) => [...page.querySelectorAll("button")].filter((b) => b.offsetWidth).map((b) => b.id));
+  expect(seen).toEqual(["mic", "camera", "end"]);
+
+  await inside((page) => page.getElementById("mic").click());
+  await expect(lila.locator(".person.main.muted")).toBeVisible();
+  // Someone who wants to join can be let in from there
+  const mina = await open(context, "Zara Khan", link);
+  await button(mina, "Join the call").click();
+  await expect.poll(() => inside((page) => page?.querySelectorAll(".knock button").length)).toBe(2);
+  await inside((page) => page.querySelectorAll(".knock button")[1].click());
+  await expect.poll(() => inside((page) => page?.querySelectorAll(".person:not([hidden])").length)).toBe(3);
+
+  await button(asha, "Bring the call back").click();
+  await expect(asha.getByText("3 people on the call")).toBeVisible();
+  await videoMoves(main(asha));
+  await expect(button(asha, "Unmute")).toBeVisible();
+
+  // Hanging up there ends the call
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Picture in picture").click();
+  await expect.poll(() => inside((page) => Boolean(page?.getElementById("end")))).toBe(true);
+  await inside((page) => page.getElementById("end").click());
+  await expect(heading(asha, /Start a call/)).toBeVisible();
+  await expect.poll(() => inside((page) => Boolean(page))).toBe(false);
+});
+
+test("the microphone never picks up the speakers, and a tab is heard only while it is shared", async ({ context }) => {
+  await context.addInitScript(() => {
+    window.microphones = [];
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (want) => {
+      const stream = await real(want);
+      window.microphones.push(...stream.getAudioTracks());
+      return stream;
+    };
+    // A tab with a steady tone takes the place of a video
+    navigator.mediaDevices.getDisplayMedia = async (want) => {
+      window.wanted = want;
+      const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 360 });
+      const draw = canvas.getContext("2d");
+      setInterval(() => { draw.fillStyle = `hsl(${Date.now() % 360} 80% 50%)`; draw.fillRect(0, 0, 640, 360); }, 30);
+      const audio = new AudioContext();
+      const tone = new OscillatorNode(audio, { frequency: 440 });
+      const out = new MediaStreamAudioDestinationNode(audio);
+      tone.connect(new GainNode(audio, { gain: 0.3 })).connect(out);
+      tone.start();
+      return new MediaStream([...canvas.captureStream(30).getTracks(), ...out.stream.getTracks()]);
+    };
+  });
+  const protection = (page) => page.evaluate(() =>
+    window.microphones.filter((track) => track.readyState === "live").map((track) => track.getSettings().echoCancellation));
+  const loudness = (page) => main(page).evaluate(async (v) => {
+    const audio = new AudioContext();
+    const meter = audio.createAnalyser();
+    audio.createMediaStreamSource(v.srcObject).connect(meter);
+    const wave = new Float32Array(meter.fftSize);
+    let loudest = 0;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((done) => setTimeout(done, 30));
+      meter.getFloatTimeDomainData(wave);
+      loudest = Math.max(loudest, ...wave);
+    }
+    audio.close();
+    return loudest;
+  });
+
+  const [asha, link] = await start(context, "Tara Dey");
+  const lila = await join(context, asha, link, "Uma Pal");
+  expect(await protection(asha)).toEqual([true]);
+  await button(asha, "Reactions and more").click();
+  const quiet = button(asha, "Noise cancellation");
+  for (const on of ["true", "false"]) {
+    await quiet.click();
+    await expect(quiet).toHaveAttribute("aria-pressed", on);
+    expect(await protection(asha)).toEqual([true]); // one microphone, and still protected
+  }
+
+  // Muted, nothing is heard. The shared tab is, and stops with the sharing.
+  await button(asha, "Mute").click();
+  await expect.poll(() => loudness(lila)).toBeLessThan(0.005);
+  await button(asha, "Share your screen").click();
+  await expect.poll(() => loudness(lila)).toBeGreaterThan(0.1);
+  await expect(lila.locator(".person.main.muted")).toBeVisible();
+  const wanted = await asha.evaluate(() => window.wanted);
+  expect(wanted.audio.restrictOwnAudio).toBe(true);
+  expect(wanted.systemAudio).toBe("exclude");
+  await button(asha, "Stop sharing").click();
+  await expect.poll(() => loudness(lila)).toBeLessThan(0.005);
+  await button(asha, "Unmute").click();
+  await expect.poll(() => loudness(lila)).toBeGreaterThan(0.01);
 });

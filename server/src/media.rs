@@ -458,7 +458,7 @@ impl Media {
 
     fn sound(&mut self, id: u64, data: MediaData) {
         let Some(member) = self.members.get_mut(&id) else { return };
-        if member.state.muted {
+        if member.state.muted && !member.state.playing {
             member.loudness = 0.0;
             return;
         }

@@ -25,7 +25,7 @@
 </head>
 <body data-page="loading">
 
-<svg hidden>
+<svg hidden id="icons">
   <symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
   <symbol id="i-video-off" viewBox="0 0 24 24"><path d="M10.7 6H14a2 2 0 0 1 2 2v2.5l1 1 5-4v9"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2"/><path d="m2 2 20 20"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
@@ -65,7 +65,7 @@
 <main class="page" id="loading" aria-busy="true"><img src="/icon.svg" alt="" width="72"></main>
 
 <main class="page" id="login">
-  <h1>Face to face,<br><em>wherever you are.</em></h1>
+  <h1>Face to face, <br><em>wherever you are.</em></h1>
   <p class="lead" id="login-text">Start a call, send the link, and talk. Nothing to install.</p>
   <button class="circle huge" id="google" aria-label="Continue with Google"><svg><use href="#i-google"/></svg></button>
   <span class="caption">Continue with Google</span>
@@ -74,7 +74,7 @@
 </main>
 
 <main class="page" id="home">
-  <h1>Start a call,<br><em>send the link.</em></h1>
+  <h1>Start a call, <br><em>send the link.</em></h1>
   <p class="lead">You decide who comes in.</p>
   <button class="circle huge main" id="start" aria-label="Start a call"><svg><use href="#i-video"/></svg></button>
   <span class="caption">Start a call</span>
@@ -153,8 +153,14 @@
       </div>
     </div>
   </div>
-  <video id="floating" autoplay playsinline muted aria-hidden="true"></video>
 </main>
+
+<main class="page" id="away">
+  <h1>Your call is in the <br><em>small window.</em></h1>
+  <button class="circle huge main" id="return" aria-label="Bring the call back"><svg><use href="#i-video"/></svg></button>
+  <span class="caption">Bring the call back</span>
+</main>
+<video id="floating" autoplay playsinline muted aria-hidden="true"></video>
 
 <template id="person">
   <section class="person" hidden>

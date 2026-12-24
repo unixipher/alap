@@ -7,7 +7,8 @@ import * as account from "./login.js";
 import * as sound from "./sound.js";
 import * as rooms from "./rooms.js";
 
-const $ = (id) => document.getElementById(id);
+let small = null; // the small window, when the call is in it
+const $ = (id) => document.getElementById(id) ?? small?.document.getElementById(id);
 
 let me = null;
 let call = null; // your camera and the connection
@@ -20,10 +21,12 @@ let busy = false;
 function show(page) {
   document.body.dataset.page = page;
   toggleAccount(false);
+  fitRecent();
 }
 
 function say(text) {
   document.querySelectorAll(".message").forEach((p) => (p.textContent = text));
+  fitRecent();
 }
 
 function icon(button, name, label, pressed) {
@@ -174,7 +177,7 @@ function remember(id, names) {
 function drawRecent() {
   const calls = recentCalls();
   $("recent").hidden = !calls.length;
-  $("view-all").hidden = allCalls || calls.length <= FEW;
+  $("home").classList.toggle("all", allCalls);
   $("calls").replaceChildren(...calls.slice(0, allCalls ? undefined : FEW).map(({ id, names, at }) => {
     const row = $("past-call").content.cloneNode(true).firstElementChild;
     row.querySelector("strong").textContent = list(names);
@@ -186,7 +189,24 @@ function drawRecent() {
     whenPressed(button, () => enter(id, "back"), explain);
     return row;
   }));
+  fitRecent();
 }
+
+// The first page never scrolls, so it shows only the calls that have room. "View all" shows the others in a list.
+function fitRecent() {
+  const home = $("home");
+  const rows = [...$("calls").children];
+  rows.forEach((row) => (row.hidden = false));
+  $("view-all").hidden = allCalls || recentCalls().length <= FEW;
+  if (allCalls) return;
+  while (rows.length && home.scrollHeight > home.clientHeight) {
+    rows.pop().hidden = true;
+    $("view-all").hidden = false;
+  }
+}
+addEventListener("resize", fitRecent);
+document.fonts?.ready.then(fitRecent);
+
 $("view-all").querySelector("button").onclick = () => {
   allCalls = true;
   drawRecent();
@@ -381,6 +401,7 @@ function drawPeople(people, main) {
     since = Date.now();
     drawTime();
     clock = setInterval(drawTime, 1000);
+    onSystemButtons(systemButtons);
     stayAwake();
     showLink(false);
   }
@@ -404,6 +425,7 @@ function drawPeople(people, main) {
     classList.toggle("off", person.picture === "off" || person.paused);
     classList.toggle("screen", person.picture === "screen");
     classList.toggle("muted", person.muted);
+    classList.toggle("turning", person.turning);
     if (big) slot.element.style.gridArea = "";
     else tiles.push(slot.element);
     if (slot.name !== person.name) {
@@ -424,13 +446,13 @@ function drawPeople(people, main) {
 // Puts the tiles in rows, with the last row in the middle. Every tile is two columns wide, so a row can
 // move by half a tile.
 let tiles = [];
-const tall = matchMedia("(max-aspect-ratio: 4/5)");
+const TALL = "(max-aspect-ratio: 4/5)";
 function arrange() {
   const { dataset, style } = $("call");
   if (dataset.view === "one") return;
   const count = tiles.length;
   const strip = dataset.view === "strip";
-  const wide = strip ? count : tall.matches ? (count < 3 ? 1 : 2) : count > 6 ? 4 : Math.ceil(Math.sqrt(count));
+  const wide = strip ? count : (small ?? window).matchMedia(TALL).matches ? (count < 3 ? 1 : 2) : count > 6 ? 4 : Math.ceil(Math.sqrt(count));
   style.setProperty("--columns", strip ? wide : wide * 2);
   style.setProperty("--rows", Math.ceil(count / wide));
   tiles.forEach((tile, n) => {
@@ -439,7 +461,7 @@ function arrange() {
     tile.style.gridArea = strip ? `2 / ${n + 2}` : `${row + 1} / ${(n % wide) * 2 + 1 + wide - inRow} / span 1 / span 2`;
   });
 }
-tall.onchange = arrange;
+matchMedia(TALL).onchange = arrange;
 
 // Phones have a camera on the front and one on the back.
 let canFlip = false;
@@ -514,6 +536,7 @@ function leave() {
   since = 0;
   toggleMenu(false);
   stopFloating();
+  onSystemButtons({ enterpictureinpicture: null, togglemicrophone: null, togglecamera: null, hangup: null });
   sound.close();
 }
 
@@ -532,6 +555,8 @@ function drawButtons() {
   const { muted, camera, screen } = call;
   icon($("mic"), muted ? "mic-off" : "mic", muted ? "Unmute" : "Mute", muted);
   icon($("camera"), camera ? "video" : "video-off", camera ? "Turn camera off" : "Turn camera on", !camera);
+  navigator.mediaSession?.setMicrophoneActive?.(!muted);
+  navigator.mediaSession?.setCameraActive?.(Boolean(camera));
   $("you").classList.toggle("muted", muted);
   $("you").classList.toggle("screen", Boolean(screen));
   $("you").classList.toggle("off", !screen && !camera);
@@ -553,7 +578,30 @@ whenPressed($("camera"), async () => {
   await call.setCamera(!call.camera);
   sound.play(call?.camera ? "on" : "off");
 });
-whenPressed($("flip"), () => call.flipCamera());
+// Your last picture stays, soft, until the other camera has one.
+whenPressed($("flip"), async () => {
+  const mine = $("mine");
+  const cover = Object.assign(document.createElement("canvas"), { className: "cover", width: 160 });
+  cover.height = Math.round((160 * mine.videoHeight) / mine.videoWidth) || 90;
+  const draw = cover.getContext("2d");
+  if (mine.classList.contains("mirror")) {
+    draw.translate(160, 0);
+    draw.scale(-1, 1);
+  }
+  draw.drawImage(mine, 0, 0, 160, cover.height);
+  mine.after(cover);
+  $("you").classList.add("turning");
+  try {
+    await call.flipCamera();
+    await new Promise((done) => {
+      mine.requestVideoFrameCallback?.(done);
+      setTimeout(done, 1500);
+    });
+  } finally {
+    $("you").classList.remove("turning");
+    setTimeout(() => cover.remove(), 400);
+  }
+});
 whenPressed($("share"), () => call.startSharing());
 whenPressed($("unshare"), () => call.stopSharing());
 
@@ -563,7 +611,7 @@ function toggleMenu(open) {
   $("menu").hidden = !open;
   $("more").setAttribute("aria-expanded", open);
   $("code-option").hidden = !since;
-  $("float-option").hidden = !document.pictureInPictureEnabled || !since;
+  $("float-option").hidden = !canFloat || !since;
 }
 $("more").onclick = () => toggleMenu($("menu").hidden);
 addEventListener("click", ({ target }) => $("menu").hidden || target.closest("#menu, #more") || toggleMenu(false));
@@ -610,25 +658,82 @@ drawSounds();
 
 // ---------- picture in picture ----------
 //
-// A small window over all other apps, with the person who is on the big picture or speaks.
+// A small window over all other apps, as in Google Meet. It opens by itself when you go to another tab.
+// On computers, the call itself moves into it with its buttons, so nothing is shown twice. Phones can
+// float only one video, with the person who is on the big picture or speaks.
 
 let mainSlot = null;
+let opening = false;
+let openedItself = false;
 const floating = $("floating");
-const isFloating = () => document.pictureInPictureElement === floating;
+const hasWindows = "documentPictureInPicture" in window;
+const canFloat = hasWindows || document.pictureInPictureEnabled;
+const isFloating = () => Boolean(small) || document.pictureInPictureElement === floating;
 
-function fillFloating() {
-  if (!floating.srcObject) return;
-  const [track] = slots[mainSlot]?.stream.getVideoTracks() ?? [];
-  if (track && floating.srcObject.getVideoTracks()[0] !== track) floating.srcObject = new MediaStream([track]);
+async function startFloating() {
+  if (opening || isFloating() || !since) return;
+  opening = true;
+  try {
+    if (hasWindows) await moveCallOut().catch((error) => (console.warn(error), floatVideo()));
+    else await floatVideo();
+  } finally {
+    opening = false;
+  }
+  if (!since) stopFloating(); // the call ended meanwhile
 }
 
 function stopFloating() {
-  if (isFloating()) document.exitPictureInPicture().catch(() => {});
+  openedItself = false;
+  if (small) {
+    const old = small;
+    moveCallBack();
+    old.close();
+  }
+  if (document.pictureInPictureElement === floating) document.exitPictureInPicture().catch(() => {});
   floating.srcObject = null;
 }
 
-whenPressed($("float"), async () => {
-  if (isFloating()) return stopFloating();
+async function moveCallOut() {
+  const opened = await documentPictureInPicture.requestWindow({ width: 400, height: 300 });
+  const page = opened.document;
+  page.title = "alap";
+  page.documentElement.lang = "en";
+  page.body.dataset.page = "call";
+  page.body.className = "small-window";
+  // Our styles go in directly, so it looks right at once. The font comes from another site, so it needs a link.
+  for (const { href, ownerNode } of document.styleSheets) {
+    const isOurs = href?.startsWith(location.origin);
+    const part = page.createElement(isOurs ? "style" : "link");
+    if (isOurs) part.textContent = [...ownerNode.sheet.cssRules].map((rule) => rule.cssText).join("\n");
+    else Object.assign(part, { rel: "stylesheet", href });
+    page.head.append(part);
+  }
+  page.body.append($("icons").cloneNode(true), $("call"));
+  small = opened;
+  toggleMenu(false);
+  afterMove();
+  opened.addEventListener("pagehide", moveCallBack);
+  opened.addEventListener("resize", arrange);
+}
+
+function moveCallBack() {
+  if (!small) return;
+  $("away").before($("call"));
+  small = null;
+  openedItself = false;
+  afterMove();
+}
+
+// Videos stop when they move to another window.
+function afterMove() {
+  document.body.classList.toggle("away", Boolean(small));
+  for (const video of $("call").querySelectorAll("video")) if (video.srcObject) video.play().catch(() => {});
+  arrange();
+  drawFloating();
+}
+$("return").onclick = stopFloating;
+
+async function floatVideo() {
   floating.srcObject = new MediaStream();
   fillFloating();
   const ready = floating.srcObject.getVideoTracks().length
@@ -640,15 +745,45 @@ whenPressed($("float"), async () => {
     if (!ready) throw new Error("No picture yet");
     await floating.requestPictureInPicture();
   } catch (error) {
-    stopFloating();
+    floating.srcObject = null;
     throw error;
   }
-});
-floating.onenterpictureinpicture = () => $("float").setAttribute("aria-pressed", true);
+}
+
+function fillFloating() {
+  if (!floating.srcObject) return;
+  const [track] = slots[mainSlot]?.stream.getVideoTracks() ?? [];
+  if (track && floating.srcObject.getVideoTracks()[0] !== track) floating.srcObject = new MediaStream([track]);
+}
+
+const drawFloating = () => $("float").setAttribute("aria-pressed", isFloating());
+floating.onenterpictureinpicture = drawFloating;
 floating.onleavepictureinpicture = () => {
   floating.srcObject = null;
-  $("float").setAttribute("aria-pressed", false);
+  openedItself = false;
+  drawFloating();
 };
+whenPressed($("float"), () => (isFloating() ? stopFloating() : startFloating()));
+
+// Browsers that know these open the window when you leave the tab, and put the buttons on a floating video.
+function onSystemButtons(actions) {
+  for (const [name, action] of Object.entries(actions)) {
+    try {
+      navigator.mediaSession?.setActionHandler(name, action);
+    } catch {
+      // this browser does not have it
+    }
+  }
+}
+const systemButtons = {
+  enterpictureinpicture: () => startFloating().then(() => (openedItself = isFloating()), (error) => console.warn(error)),
+  togglemicrophone: () => $("mic").click(),
+  togglecamera: () => $("camera").click(),
+  hangup: () => $("end").click(),
+};
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && openedItself) stopFloating();
+});
 
 // The buttons fade away when nothing moves.
 let idle = 0;

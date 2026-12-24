@@ -51,6 +51,12 @@ pub enum How {
 pub struct Sending {
     pub muted: bool,
     pub picture: Picture,
+    /// They change to the other camera of their phone.
+    #[serde(default)]
+    pub turning: bool,
+    /// They share a tab with its sound, so there is something to hear even when they are muted.
+    #[serde(default)]
+    pub playing: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -329,7 +335,7 @@ mod tests {
         }
 
         fn enter(&mut self, rooms: &mut Rooms, how: How) -> Tell {
-            let state = Sending { muted: false, picture: Picture::Camera };
+            let state = Sending { muted: false, picture: Picture::Camera, turning: false, playing: false };
             let entry = Entry { person: self.0.clone(), offer: "offer".into(), state, key: "key".into() };
             rooms.enter(entry, "AbX4".into(), how).unwrap();
             self.heard().remove(0)

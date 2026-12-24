@@ -2,7 +2,7 @@
 // You send your video once. The server passes it on, and sends you the video of the others.
 
 import { canLock, CONNECTION, Lock } from "./lock.js";
-import { takeNoiseOut, wantsQuiet } from "./sound.js";
+import { mix, takeNoiseOut, wantsQuiet } from "./sound.js";
 
 export const SLOTS = 7; // the most other people in a call
 
@@ -12,6 +12,7 @@ const LOST_LIMIT = 6_000;
 // Sound needs little, and it matters most. It gets less only when there is almost no internet.
 const SOUND_RATE = 40_000;
 const WEAK_SOUND_RATE = 16_000;
+const TAB_SOUND_RATE = 96_000; // music needs more than a voice
 const WEAK = 150_000;
 
 // On slow internet, how long we try a bigger size, and how long we wait before that.
@@ -20,8 +21,17 @@ const PATIENCE = 5_000;
 
 const CAMERA = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } };
 // Our noise filter and the one of the browser would spoil each other.
+// The echo protection takes what your speakers play out of your microphone, so it is always on. Do not ask for the
+// newer "all": the browser agrees, and then ends the microphone where it cannot listen to the whole computer.
 const soundFor = (quiet) => ({ echoCancellation: true, noiseSuppression: !quiet, autoGainControl: true });
 const SCREEN = { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } };
+// The sound of a tab goes with it, but never the sound of the call, or people would hear themselves.
+const SHARE = {
+  video: SCREEN,
+  audio: { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  systemAudio: "exclude",
+  selfBrowserSurface: "exclude",
+};
 
 // Your video goes out once, in full size. Only when there are more people, the smaller sizes are made too.
 // `needs` is the internet speed for a size, and `most` lets it use what is there when a bigger one does not fit.
@@ -60,7 +70,12 @@ export class Call {
     this.over = false;
     this.microphone = stream.getAudioTracks()[0];
     this.filter = null; // takes the noise out
+    this.silent = false;
+    this.tabSound = null; // the sound of a tab that you share
+    this.mixer = null; // puts your voice and the tab together
     this.sound = this.microphone; // what the others hear
+    this.wiring = Promise.resolve();
+    this.turning = false;
     this.camera = stream.getVideoTracks()[0] ?? null;
     this.facing = "user"; // or "environment", the camera on the back of a phone
     this.screen = null;
@@ -80,7 +95,7 @@ export class Call {
     this.top = -1; // the biggest size that somebody watches
     this.trust(0);
     this.patience = PATIENCE;
-    this.weak = false;
+    this.soundRate = SOUND_RATE;
     this.answered = new Promise((done) => (this.setAnswered = done));
     this.soundLine = peer.addTransceiver(this.sound, {
       direction: "sendonly",
@@ -157,12 +172,12 @@ export class Call {
       if (peer !== this.peer) return;
       const rate = path?.availableOutgoingBitrate ?? Infinity;
       await this.fitVideo(peer.connectionState === "connected" ? rate : Infinity);
-      const weak = rate < WEAK;
+      const soundRate = rate < WEAK ? WEAK_SOUND_RATE : this.tabSound ? TAB_SOUND_RATE : SOUND_RATE;
       const settings = this.soundLine.sender.getParameters();
-      if (settings.encodings?.length && weak !== this.weak) {
-        settings.encodings[0].maxBitrate = weak ? WEAK_SOUND_RATE : SOUND_RATE;
+      if (settings.encodings?.length && soundRate !== this.soundRate) {
+        settings.encodings[0].maxBitrate = soundRate;
         await this.soundLine.sender.setParameters(settings);
-        this.weak = weak;
+        this.soundRate = soundRate;
       }
     });
     return this.changing;
@@ -245,13 +260,20 @@ export class Call {
   // ---------- what you send ----------
 
   get picture() { return this.screen ?? this.camera; }
-  get muted() { return !this.sound.enabled; }
+  get muted() { return this.silent; }
   set muted(yes) {
-    this.sound.enabled = this.microphone.enabled = !yes;
+    this.silent = yes;
+    this.applyMute();
     this.on.changed();
   }
+  // Mutes your voice only. The sound of a tab that you share goes on.
+  applyMute() {
+    this.microphone.enabled = !this.silent;
+    if (this.filter) this.filter.track.enabled = !this.silent;
+  }
   get state() {
-    return { muted: this.muted, picture: this.screen ? "screen" : this.camera ? "camera" : "off" };
+    const picture = this.screen ? "screen" : this.camera ? "camera" : "off";
+    return { muted: this.muted, picture, turning: this.turning, playing: Boolean(this.tabSound) };
   }
 
   get quiet() { return Boolean(this.filter); }
@@ -272,13 +294,11 @@ export class Call {
       return this.over || this.setQuiet(false);
     }
     const old = { microphone: this.microphone, filter: this.filter };
-    const { muted } = this;
     if (!this.over) {
       this.microphone = microphone;
       this.filter = filter;
-      this.sound = filter?.track ?? microphone;
-      this.sound.enabled = microphone.enabled = !muted;
-      if (this.peer) await this.soundLine.sender.replaceTrack(this.sound);
+      this.applyMute();
+      await this.connectSound();
       this.on.changed();
     }
     // The old ones, or the new ones when the call ended meanwhile
@@ -286,6 +306,21 @@ export class Call {
     if (this.filter !== filter) filter?.stop();
     if (this.microphone !== old.microphone) old.microphone.stop();
     if (this.filter !== old.filter) old.filter?.stop();
+  }
+
+  // Sends your voice, and the sound of a tab while you share it. One change after another.
+  connectSound() {
+    this.wiring = this.wiring.then(async () => {
+      if (this.over) return;
+      const old = this.mixer;
+      const voice = this.filter?.track ?? this.microphone;
+      this.mixer = this.tabSound && (await mix([voice, this.tabSound]).catch((error) => (console.warn(error), null)));
+      if (this.over) return this.mixer?.stop();
+      this.sound = this.mixer?.track ?? voice;
+      if (this.peer) await this.soundLine.sender.replaceTrack(this.sound);
+      old?.stop();
+    }).catch((error) => console.warn(error));
+    return this.wiring;
   }
 
   async showPicture() {
@@ -314,6 +349,8 @@ export class Call {
   // Changes between the front and the back of a phone. Phones open only one camera at a time.
   async flipCamera() {
     const before = this.facing;
+    this.turning = true;
+    this.on.changed(); // the others see a soft picture instead of a frozen one
     this.camera?.stop();
     this.facing = before === "user" ? "environment" : "user";
     let camera = null;
@@ -324,17 +361,21 @@ export class Call {
       this.facing = before;
       camera = await this.findCamera().catch(() => null);
     }
+    this.turning = false;
     if (this.over) return camera?.stop();
     this.camera = camera;
+    this.on.changed(); // you see it at once
     await this.showPicture();
   }
 
   async startSharing() {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: SCREEN });
+    const stream = await navigator.mediaDevices.getDisplayMedia(SHARE);
+    if (this.over) return stream.getTracks().forEach((track) => track.stop());
     const [screen] = stream.getVideoTracks();
-    if (this.over) return screen.stop();
     this.screen = screen;
+    this.tabSound = stream.getAudioTracks()[0] ?? null;
     screen.onended = () => this.stopSharing(); // "Stop sharing" in the browser
+    if (this.tabSound) await this.connectSound();
     await this.showPicture();
   }
 
@@ -342,14 +383,19 @@ export class Call {
     if (!this.screen) return;
     this.screen.stop();
     this.screen = null;
-    if (!this.over) await this.showPicture();
+    const { tabSound } = this;
+    tabSound?.stop();
+    this.tabSound = null;
+    if (this.over) return;
+    if (tabSound) await this.connectSound();
+    await this.showPicture();
   }
 
   end() {
     this.over = true;
     this.disconnect();
     this.lock.close();
-    for (const part of [this.microphone, this.filter, this.camera, this.screen]) part?.stop();
+    for (const part of [this.microphone, this.filter, this.mixer, this.tabSound, this.camera, this.screen]) part?.stop();
   }
 }
 
