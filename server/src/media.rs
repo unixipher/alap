@@ -355,3 +355,69 @@ impl Media {
             due.into_iter().for_each(|id| self.drive(id));
         }
     }
+
+    fn drive(&mut self, id: u64) {
+        let Some(member) = self.members.get_mut(&id) else { return };
+        let mut events = vec![];
+        let mut alive = member.rtc.handle_input(Input::Timeout(Instant::now())).is_ok();
+        while alive {
+            match member.rtc.poll_output() {
+                Ok(Output::Transmit(packet)) => {
+                    // When the network card is full, the packet is lost. The browser asks for it again.
+                    let _ = self.socket.try_send_to(&packet.contents, packet.destination);
+                }
+                Ok(Output::Event(event)) => events.push(event),
+                Ok(Output::Timeout(wake)) => {
+                    member.wake = wake;
+                    break;
+                }
+                Err(_) => alive = false,
+            }
+        }
+        alive &= member.rtc.is_alive();
+        for event in events {
+            self.event(id, event);
+        }
+        if !alive {
+            self.leave(id);
+        }
+    }
+
+    fn event(&mut self, id: u64, event: Event) {
+        let Some(member) = self.members.get_mut(&id) else { return };
+        match event {
+            Event::MediaAdded(added) => {
+                let video = added.kind == MediaKind::Video;
+                if added.direction == Direction::RecvOnly {
+                    let [full, small] = &mut member.video_in;
+                    let line = if !video {
+                        &mut member.sound_in
+                    } else if full.is_none() {
+                        full
+                    } else {
+                        small
+                    };
+                    *line = Some(added.mid);
+                    return;
+                }
+                let line = |slot: &Slot| if video { slot.video.is_none() } else { slot.sound.is_none() };
+                let free = member.slots.iter().position(line).unwrap_or_else(|| {
+                    member.slots.push(Slot::default());
+                    member.slots.len() - 1
+                });
+                let slot = &mut member.slots[free];
+                *(if video { &mut slot.video } else { &mut slot.sound }) = Some(added.mid);
+            }
+            Event::MediaData(data) if Some(data.mid) == member.sound_in => self.sound(id, data),
+            Event::MediaData(data) if member.video_in.contains(&Some(data.mid)) => self.video(id, data),
+            Event::KeyframeRequest(request) => {
+                let slot = member.slots.iter().find(|slot| slot.video == Some(request.mid));
+                if let Some((from, layer)) = slot.and_then(|slot| Some((slot.from?, slot.layer?))) {
+                    self.ask_keyframe(from, layer);
+                }
+            }
+            Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => member.can_receive = estimate.as_f64(),
+            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => member.rtc.disconnect(),
+            _ => {}
+        }
+    }
