@@ -495,3 +495,161 @@ impl Media {
             member.wake = Instant::now();
         }
     }
+
+    // ---------- deciding who sees what ----------
+
+    fn settle(&mut self, code: &str) {
+        let Some(room) = self.rooms.get_mut(code) else { return };
+        let now = Instant::now();
+        let ids = room.members.clone();
+
+        // Everything the viewers need to know about each person
+        struct Source {
+            id: u64,
+            name: String,
+            state: Sending,
+            loudness: f32,
+            live: [bool; 3],
+        }
+        let mut sources = vec![];
+        for id in &ids {
+            let Some(member) = self.members.get(id) else { continue };
+            sources.push(Source {
+                id: *id,
+                name: member.person.name.clone(),
+                state: member.state,
+                loudness: member.loudness,
+                live: member.layers.map(|layer| layer.is_live()),
+            });
+        }
+
+        // Who speaks
+        let loudness = |id| sources.iter().find(|s| s.id == id).map(|s| s.loudness);
+        let current = room.speaker.and_then(|(id, _)| loudness(id));
+        let may_change = room.speaker.is_none_or(|(_, since)| since.elapsed() > KEEP_SPEAKER);
+        let loudest = sources.iter().max_by(|a, b| a.loudness.total_cmp(&b.loudness));
+        if let Some(loudest) = loudest
+            && loudest.loudness > SPEECH
+            && (current.is_none() || may_change && Some(loudest.loudness) > current.map(|level| level + 6.0))
+        {
+            room.speaker = Some((loudest.id, now));
+        }
+        let speaker = room.speaker.map(|(id, _)| id);
+
+        let mut watched = vec![];
+        let mut keyframes = vec![];
+        for id in &ids {
+            let Some(viewer) = self.members.get_mut(id) else { continue };
+
+            // Give everyone else a slot.
+            for slot in &mut viewer.slots {
+                if slot.from.is_some_and(|from| !ids.contains(&from)) {
+                    slot.from = None;
+                }
+            }
+            for source in sources.iter().filter(|source| source.id != *id) {
+                if viewer.slots.iter().all(|slot| slot.from != Some(source.id))
+                    && let Some(slot) = viewer.slots.iter_mut().find(|slot| slot.from.is_none())
+                {
+                    slot.from = Some(source.id);
+                    slot.layer = None;
+                    slot.new_sound = true;
+                }
+            }
+
+            // The big picture: a shared screen, else the speaker, else who was there before.
+            let others = || sources.iter().filter(|source| source.id != *id);
+            let shares = |source: &&Source| source.state.picture == Picture::Screen;
+            viewer.main = others()
+                .filter(shares)
+                .find(|source| viewer.main == Some(source.id))
+                .or_else(|| others().find(shares))
+                .or_else(|| others().find(|source| speaker == Some(source.id)))
+                .or_else(|| others().find(|source| viewer.main == Some(source.id)))
+                .or_else(|| others().next())
+                .map(|source| source.id);
+
+            let main = viewer.main;
+            let count = others().count() as f64;
+            let equal = count >= 2.0 && !others().any(|source| main == Some(source.id) && shares(&source));
+            let left = viewer.can_receive * 0.95 - count * SOUND_RATE;
+            let mut order: Vec<_> = viewer.slots.iter_mut().filter(|slot| slot.from.is_some()).collect();
+            order.sort_by_key(|slot| slot.from != main);
+            let now_layers: Vec<_> = order.iter().map(|slot| slot.layer).collect();
+            for (slot, share) in order.into_iter().zip(share(left, &now_layers, equal)) {
+                slot.paused = share.is_none();
+                let Some((layer, budget)) = share else {
+                    slot.layer = None;
+                    continue;
+                };
+                let Some(source) = sources.iter().find(|source| slot.from == Some(source.id)) else { continue };
+                watched.push((source.id, layer, budget));
+                if let Some(live) = nearest_live(layer, source.live) {
+                    slot.want = live;
+                    if slot.layer != Some(live) {
+                        keyframes.push((source.id, live));
+                    }
+                }
+            }
+            // Our guess of the speed grows only while something is sent. When it is low, fill up what we send,
+            // so that we find out what is really possible.
+            let small = MOST_RATE[if equal { 1 } else { 0 }];
+            let wish = match main.is_some() {
+                true if viewer.can_receive < PROVEN_RATE => (PROVEN_RATE, (BEST_RATE + (count - 1.0) * small).min(MOST_WISH)),
+                true => (0.0, (BEST_RATE + (count - 1.0) * small).min(MOST_WISH)),
+                false => (0.0, 0.0),
+            };
+            if viewer.wish != wish {
+                viewer.wish = wish;
+                viewer.rtc.bwe().set_bitrate(Bitrate::bps(wish.0 as u64), Bitrate::bps(wish.1 as u64));
+                viewer.wake = now;
+            }
+            if viewer.slots.iter().any(|slot| slot.from.is_some() && slot.from == main && slot.paused) {
+                if viewer.paused.get_or_insert(now).elapsed() > viewer.retry {
+                    viewer.paused = None;
+                    viewer.retry = (viewer.retry * 2).min(MAX_RETRY);
+                    viewer.can_receive = RETRY_RATE;
+                    viewer.rtc.bwe().reset(Bitrate::bps(RETRY_RATE as u64));
+                }
+            } else {
+                viewer.paused = None;
+                if viewer.can_receive > PROVEN_RATE {
+                    viewer.retry = RETRY;
+                }
+            }
+
+            let slot_of = |id| viewer.slots.iter().position(|slot| slot.from == Some(id));
+            let people = others()
+                .filter_map(|source| {
+                    let slot = slot_of(source.id)?;
+                    let paused = viewer.slots[slot].paused;
+                    Some(Other { slot, name: source.name.clone(), paused, state: source.state })
+                })
+                .collect();
+            let tell = Tell::People { people, main: viewer.main.and_then(slot_of) };
+            if viewer.people_told.as_ref() != Some(&tell) {
+                viewer.person.tell(tell.clone());
+                viewer.people_told = Some(tell);
+            }
+        }
+
+        // Tell each browser which sizes to make, and how many bits to use. On slow internet fewer bits
+        // come first, and a smaller size only after that.
+        for (id, layer, budget) in watched {
+            let Some(layer_in) = self.members.get_mut(&id).map(|member| &mut member.layers[layer]) else { continue };
+            let limit = (budget * 0.9).clamp(LEAST_RATE[0] * 0.8, MOST_RATE[layer]);
+            layer_in.limit = if layer_in.watched == Some(now) { layer_in.limit.min(limit) } else { limit };
+            layer_in.watched = Some(now);
+        }
+        for id in &ids {
+            let Some(member) = self.members.get_mut(id) else { continue };
+            let is_watched = |n: &usize| member.layers[*n].watched.is_some_and(|at| at.elapsed() < KEEP_LAYER);
+            let on: Vec<_> = (0..3).filter(is_watched).map(|n| (LAYERS[n], member.layers[n].limit as u64)).collect();
+            if member.layers_told.as_ref().is_none_or(|told| differ(told, &on)) {
+                member.person.tell(Tell::Layers { on: on.clone() });
+                member.layers_told = Some(on);
+            }
+        }
+        keyframes.into_iter().for_each(|(id, layer)| self.ask_keyframe(id, layer));
+    }
+}
