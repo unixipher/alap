@@ -91,7 +91,8 @@ function drawTheme() {
   const isDark = theme === "dark";
   for (const page of [document, small?.document]) if (page) page.documentElement.dataset.theme = theme;
   document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.body).getPropertyValue("--canvas").trim();
-  icon($("theme"), isDark ? "sun" : "moon", isDark ? "Light mode" : "Dark mode");
+  $("theme-name").textContent = isDark ? "Light mode" : "Dark mode";
+  icon($("theme"), isDark ? "sun" : "moon", $("theme-name").textContent);
   $("dark").setAttribute("aria-pressed", isDark);
 }
 $("theme").onclick = $("dark").onclick = () => {

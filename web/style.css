@@ -127,7 +127,6 @@ header {
   padding: clamp(1rem, 2.5vw, 1.75rem);
 }
 .brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 500; font-size: 1.35rem; letter-spacing: -0.02em; }
-.tools { display: flex; gap: 0.6rem; }
 .brand img { width: 2.75rem; height: 2.75rem; }
 
 #account {
@@ -147,7 +146,8 @@ header {
 }
 [data-theme="dark"] :is(#account, #menu) { border: 1px solid var(--line); } /* a shadow does not show on dark */
 #account .big { margin-bottom: 0.5rem; }
-#account .circle { margin-top: 1rem; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1rem; }
+.choices label { display: grid; justify-items: center; gap: 0.25rem; min-width: 5.5rem; cursor: pointer; }
 
 .pill { display: flex; align-items: center; border-radius: 99rem; background: var(--panel); }
 .who { flex: 1; min-width: 0; padding: 0 0.6rem; line-height: 1.25; }

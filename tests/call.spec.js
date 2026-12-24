@@ -849,10 +849,12 @@ test("dark mode follows the device until you choose, and stays", async ({ contex
   await page.emulateMedia({ colorScheme: "light" });
   await expect.poll(() => theme(page)).toBe("light");
 
+  await button(page, "Your account").click();
   await button(page, "Dark mode").click();
   expect(await theme(page)).toBe("dark");
   await expect(page.locator("meta[name=theme-color]")).toHaveAttribute("content", "#0e1214");
   await page.reload();
+  await button(page, "Your account").click();
   await expect(button(page, "Light mode")).toBeVisible();
   expect(await theme(page)).toBe("dark");
 

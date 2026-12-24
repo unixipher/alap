@@ -56,16 +56,15 @@
 
 <header>
   <div class="brand"><img src="/icon.svg" alt="">Alap</div>
-  <div class="tools">
-    <button class="circle small" id="theme" aria-label="Dark mode"><svg><use href="#i-moon"/></svg></button>
-    <button class="circle small avatar" id="me" aria-label="Your account" aria-expanded="false" hidden></button>
-  </div>
+  <button class="circle small avatar" id="me" aria-label="Your account" aria-expanded="false" hidden></button>
   <section id="account" hidden>
     <span class="avatar big" id="account-photo"></span>
     <strong id="account-name"></strong>
     <span class="quiet" id="account-email"></span>
-    <button class="circle" id="logout" aria-label="Log out"><svg><use href="#i-out"/></svg></button>
-    <span class="caption">Log out</span>
+    <div class="choices">
+      <label class="caption"><button class="circle" id="theme" aria-label="Dark mode"><svg><use href="#i-moon"/></svg></button><span id="theme-name">Dark mode</span></label>
+      <label class="caption"><button class="circle" id="logout" aria-label="Log out"><svg><use href="#i-out"/></svg></button>Log out</label>
+    </div>
   </section>
 </header>
 
