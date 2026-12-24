@@ -159,3 +159,56 @@ async fn send(socket: &mut WebSocket, tell: &Tell) -> Option<()> {
     let text = serde_json::to_string(tell).ok()?;
     socket.send(Message::Text(text.into())).await.ok()
 }
+
+/// Returns None when the request makes no sense.
+fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
+    match ask {
+        Ask::Watch { room } => app.rooms.lock().unwrap().watch(person, room)?,
+        Ask::Enter { room, how, offer, state } => {
+            let entry = Entry { person: person.clone(), offer, state };
+            if let Some(entry) = app.rooms.lock().unwrap().enter(entry, room.clone(), how)? {
+                app.media.send(Command::Enter { room, entry }).ok()?;
+            }
+        }
+        Ask::Allow { id, yes } => {
+            if let Some((room, entry)) = app.rooms.lock().unwrap().allow(person, id, yes)? {
+                app.media.send(Command::Enter { room, entry }).ok()?;
+            }
+        }
+        Ask::State { state } => app.media.send(Command::State { connection: person.connection, state }).ok()?,
+    }
+    Some(())
+}
+
+/// Returns when the page is closed, or when it says something wrong.
+async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -> Option<()> {
+    let Message::Text(hello) = timeout(Duration::from_secs(10), socket.recv()).await.ok()??.ok()? else {
+        return None;
+    };
+    let hello: Hello = serde_json::from_str(&hello).ok()?;
+    let user = check(app, &hello.token, origin).await?;
+    let (line, mut to_tell) = unbounded_channel();
+    let person = Person { connection, user, name: hello.name.chars().take(100).collect(), line };
+    send(&mut socket, &Tell::Ready).await?;
+
+    let mut ping = interval(PING_EVERY);
+    let mut last_heard = Instant::now();
+    loop {
+        tokio::select! {
+            tell = to_tell.recv() => send(&mut socket, &tell?).await?,
+            _ = ping.tick() => {
+                if last_heard.elapsed() > SILENT_LIMIT {
+                    return None;
+                }
+                socket.send(Message::Ping(Default::default())).await.ok()?;
+            }
+            message = socket.recv() => {
+                last_heard = Instant::now();
+                if let Message::Text(text) = message?.ok()? {
+                    let ask: Ask = serde_json::from_str(&text).ok()?;
+                    answer(app, &person, ask)?;
+                }
+            }
+        }
+    }
+}
