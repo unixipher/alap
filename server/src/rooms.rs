@@ -199,3 +199,13 @@ impl Rooms {
         }
         Some(*tries <= MAX_TRIES)
     }
+
+    pub fn watch(&mut self, person: &Person, code: String) -> Option<()> {
+        if self.check(person, &code)? {
+            let room = self.rooms.entry(code.clone()).or_default();
+            person.tell(room.names());
+            room.waiting.push(person.clone());
+            self.places.insert(person.connection, code);
+        }
+        Some(())
+    }
