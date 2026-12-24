@@ -28,3 +28,35 @@ use tokio::{
 };
 
 use crate::rooms::{Entry, Other, Person, Picture, Sending, Tell};
+
+/// Quarter, half and full size.
+const LAYERS: [&str; 3] = ["q", "h", "f"];
+/// The least that each layer needs in bit/s to look good and move smoothly.
+const LEAST_RATE: [f64; 3] = [120e3, 500e3, 2.2e6];
+/// The most that each layer may use.
+const MOST_RATE: [f64; 3] = [250e3, 2.5e6, 12e6];
+/// What the sound of one person needs, with everything around it.
+const SOUND_RATE: f64 = 50e3;
+/// What we would like to have for the big picture.
+const BEST_RATE: f64 = 14e6;
+/// The most we would like to have for everything together.
+const MOST_WISH: f64 = 25e6;
+
+/// With this speed, video works well and we stop testing for more.
+const PROVEN_RATE: f64 = 3e6;
+/// The speed we assume when we try the video again.
+const RETRY_RATE: f64 = 400e3;
+
+const SETTLE_EVERY: Duration = Duration::from_millis(200);
+const KEYFRAME_EVERY: Duration = Duration::from_millis(500);
+/// A layer without a picture for this long is off.
+const LIVE: Duration = Duration::from_millis(1200);
+/// How long a browser keeps making a layer that nobody watches.
+const KEEP_LAYER: Duration = Duration::from_secs(5);
+/// The big picture changes to another speaker at most this often.
+const KEEP_SPEAKER: Duration = Duration::from_millis(1500);
+/// After a pause, we try the video again. Our guess of the speed may have been wrong.
+const RETRY: Duration = Duration::from_secs(4);
+const MAX_RETRY: Duration = Duration::from_secs(30);
+/// Loudness goes from 0 to 127. Below this it is not speech.
+const SPEECH: f32 = 72.0;
