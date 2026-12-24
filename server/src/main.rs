@@ -125,3 +125,18 @@ async fn link(uri: Uri, index: String) -> Response {
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
+
+async fn connect(State(app): State<Arc<App>>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
+    let text = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok()).unwrap_or_default();
+    let origin = text(header::ORIGIN).to_string();
+    // Other websites may not use this server.
+    if origin.split_once("://").map(|(_, host)| host) != Some(text(header::HOST)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    upgrade.max_message_size(150_000).on_upgrade(move |socket| async move {
+        let connection = app.next_connection.fetch_add(1, Ordering::Relaxed);
+        talk(&app, socket, connection, &origin).await;
+        app.rooms.lock().unwrap().leave(connection);
+        let _ = app.media.send(Command::Leave { connection });
+    })
+}
