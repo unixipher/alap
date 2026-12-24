@@ -33,3 +33,17 @@ impl Login {
             web: reqwest::Client::builder().timeout(Duration::from_secs(8)).build().ok()?,
         })
     }
+
+    async fn key(&self, id: &str) -> Option<DecodingKey> {
+        let mut keys = self.keys.lock().await;
+        let asked_lately = keys.1.is_some_and(|time| time.elapsed() < Duration::from_secs(10));
+        if keys.0.find(id).is_none() && !asked_lately {
+            keys.1 = Some(Instant::now());
+            let address = format!("{}/.well-known/jwks.json", self.issuer);
+            match self.web.get(address).send().await {
+                Ok(reply) => keys.0 = reply.json().await.ok()?,
+                Err(error) => eprintln!("Cannot reach Clerk: {error}"),
+            }
+        }
+        DecodingKey::from_jwk(keys.0.find(id)?).ok()
+    }
