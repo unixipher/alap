@@ -271,3 +271,30 @@ impl Rooms {
         self.places.remove(&id);
         Some(None)
     }
+
+    /// The connection is closed.
+    pub fn leave(&mut self, connection: u64) {
+        let Some(code) = self.places.remove(&connection) else { return };
+        let Some(room) = self.rooms.get_mut(&code) else { return };
+        let before = room.inside.len() + room.knocking.len();
+        room.inside.retain(|person| person.connection != connection);
+        room.knocking.retain(|entry| entry.person.connection != connection);
+        room.waiting.retain(|person| person.connection != connection);
+        if room.inside.is_empty() {
+            for entry in room.knocking.drain(..) {
+                entry.person.tell(Tell::Gone); // nobody is left to let them in
+                self.places.remove(&entry.person.connection);
+            }
+        }
+        if room.inside.len() + room.knocking.len() != before {
+            room.tell_waiting();
+            room.tell_knocks();
+        }
+        if room.inside.is_empty() && room.empty_since.is_none() && before > 0 {
+            room.empty_since = Some(Instant::now());
+        }
+        if room.inside.is_empty() && room.waiting.is_empty() && !room.is_kept() {
+            self.rooms.remove(&code);
+        }
+    }
+}
