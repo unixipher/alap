@@ -209,3 +209,44 @@ impl Rooms {
         }
         Some(())
     }
+
+    /// Returns the entry when the person is inside now.
+    pub fn enter(&mut self, entry: Entry, code: String, how: How) -> Option<Option<Entry>> {
+        let person = &entry.person;
+        if entry.offer.len() > MAX_SDP {
+            return None;
+        }
+        if !self.check(person, &code)? {
+            return Some(None);
+        }
+        let room = self.rooms.get(&code);
+        let inside = room.map_or(0, |room| room.inside.len());
+        let mine = room.is_some_and(|room| room.owner == person.user);
+        let known = room.is_some_and(|room| room.allowed.contains(&person.user));
+        let used = inside > 0 || room.is_some_and(Room::is_kept);
+        let no = match how {
+            How::New if used && !mine => Some(Tell::Taken),
+            How::Join if inside == 0 && !(used && known) => Some(Tell::Gone),
+            How::Back if inside == 0 && used && !known => Some(Tell::Gone),
+            _ if inside >= MAX_PEOPLE => Some(Tell::Full),
+            _ => None,
+        };
+        if let Some(no) = no {
+            person.tell(no);
+            return Some(None);
+        }
+        self.places.insert(person.connection, code.clone());
+        let room = self.rooms.entry(code).or_default();
+        if !used {
+            room.owner = person.user.clone();
+            room.allowed.clear();
+        }
+        if inside > 0 && !room.allowed.contains(&person.user) {
+            person.tell(Tell::Wait);
+            room.knocking.push(entry);
+            room.tell_knocks();
+            return Some(None);
+        }
+        room.put_inside(person);
+        Some(Some(entry))
+    }
