@@ -223,3 +223,18 @@ header {
 .bar .circle { --size: 3.75rem; }
 [data-view="one"] .bar, [data-view="strip"] .bar { box-shadow: 0 4px 24px rgba(31, 38, 41, 0.14); }
 .bar strong { font-size: 1.3rem; letter-spacing: -0.01em; }
+
+/* Top right: your link, and people who want to join */
+#corner { z-index: 3; place-self: start end; display: grid; justify-items: end; gap: 0.6rem; max-width: calc(100% - 1.6rem); margin: 1.25rem; }
+#link-bar { gap: 0.3rem; max-width: 100%; padding: 0.25rem 0.25rem 0.25rem 1.1rem; }
+#link-bar .circle { --size: 2.1rem; }
+#link { flex: 1; min-width: 0; margin-right: 0.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; font-size: 0.95rem; }
+#knocks { display: grid; gap: 0.6rem; max-width: 100%; }
+.knock { gap: 0.45rem; padding: 0.5rem; box-shadow: 0 12px 50px rgba(31, 38, 41, 0.22); }
+.knock .avatar { width: 3.25rem; height: 3.25rem; }
+.knock strong { font-size: 1.1rem; }
+
+.top, .bar { transition: opacity 0.3s; }
+[data-state="talking"].still { cursor: none; }
+[data-state="talking"].still .top:not(:focus-within),
+[data-state="talking"].still:not([data-view="grid"]) .bar:not(:focus-within) { opacity: 0; }
