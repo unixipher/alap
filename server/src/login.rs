@@ -67,3 +67,46 @@ impl Login {
         (ours && claims.sts.as_deref() != Some("pending")).then_some(claims.sub)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jsonwebtoken::{EncodingKey, Header, encode};
+    use serde_json::{Value, json};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const SITE: &str = "https://ourdomain.com";
+    const PRIVATE: &str = include_str!("../tests/test-key.pem");
+    const PUBLIC: &str = include_str!("../tests/test-key.pub.pem");
+
+    fn check(change: impl Fn(&mut Value)) -> Option<String> {
+        let login = Login::new("pk_test_Y2xlcmsuZXhhbXBsZS5jb20k").unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let mut claims =
+            json!({ "sub": "user_1", "iss": "https://clerk.example.com", "azp": SITE, "nbf": now, "exp": now + 60 });
+        change(&mut claims);
+        let key = EncodingKey::from_rsa_pem(PRIVATE.as_bytes()).unwrap();
+        let token = encode(&Header::new(Algorithm::RS256), &claims, &key).unwrap();
+        login.read(&token, &DecodingKey::from_rsa_pem(PUBLIC.as_bytes()).unwrap(), SITE)
+    }
+
+    #[test]
+    fn only_good_tokens_work() {
+        assert_eq!(check(|_| {}), Some("user_1".into()));
+        assert_eq!(check(|c| c["exp"] = json!(1000)), None);
+        assert_eq!(check(|c| c["nbf"] = json!(c["exp"].as_u64().unwrap() + 100)), None);
+        assert_eq!(check(|c| c["iss"] = json!("https://evil.com")), None);
+        assert_eq!(check(|c| c["azp"] = json!("https://evil.com")), None);
+        assert_eq!(check(|c| c["sts"] = json!("pending")), None);
+    }
+
+    #[test]
+    fn a_token_needs_the_right_signature() {
+        let login = Login::new("pk_test_Y2xlcmsuZXhhbXBsZS5jb20k").unwrap();
+        let claims = json!({ "sub": "user_1", "iss": "https://clerk.example.com", "exp": 99999999999u64 });
+        let secret = EncodingKey::from_secret(PUBLIC.as_bytes()).unwrap();
+        let fake = encode(&Header::new(Algorithm::HS256), &claims, &secret).unwrap();
+        assert_eq!(login.read(&fake, &DecodingKey::from_rsa_pem(PUBLIC.as_bytes()).unwrap(), SITE), None);
+        assert!(Login::new("nonsense").is_none());
+    }
+}
