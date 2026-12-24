@@ -139,3 +139,8 @@ impl Room {
             person.tell(self.names());
         }
     }
+
+    /// Everybody left a moment ago, and may come back.
+    fn is_kept(&self) -> bool {
+        self.empty_since.is_some_and(|since| since.elapsed() < KEEP_ROOM)
+    }
