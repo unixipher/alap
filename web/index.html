@@ -55,3 +55,24 @@
   <p class="message" role="alert"></p>
   <div id="clerk-captcha"></div>
 </main>
+
+<main class="page" id="home">
+  <h1>Start a call,<br><em>send the link.</em></h1>
+  <p class="lead">You decide who comes in.</p>
+  <button class="circle huge main" id="start" aria-label="Start a call"><svg><use href="#i-video"/></svg></button>
+  <span class="caption">Start a call</span>
+  <p class="message" role="alert"></p>
+
+  <form class="pill" id="by-id" novalidate>
+    <input id="call-id" aria-label="Call ID" placeholder="Enter a call ID" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button class="circle small" aria-label="Go to this call"><svg><use href="#i-arrow"/></svg></button>
+  </form>
+
+  <section id="recent" hidden>
+    <div class="row">
+      <h2>Recent Calls</h2>
+      <label class="link" id="view-all">View all <button class="circle tint tiny" aria-label="View all"><svg><use href="#i-arrow"/></svg></button></label>
+    </div>
+    <ul id="calls"></ul>
+  </section>
+</main>
