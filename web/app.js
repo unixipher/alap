@@ -287,3 +287,105 @@ function drawKnocks(people) {
   }));
   document.title = people.length ? `${people[0].name} wants to join` : "alap";
 }
+
+// ---------- the call page ----------
+
+let clock = null;
+let awake = null;
+let since = 0;
+let lost = 0;
+let worked = false;
+let lastNames = [];
+
+// A shared screen gets a window with its own shape, so nothing is cut off and nothing is empty.
+function followShape(element) {
+  const video = element.querySelector("video");
+  video.onresize = () => video.videoHeight && element.style.setProperty("--shape", video.videoWidth / video.videoHeight);
+}
+followShape($("you"));
+
+// The places of the other people. They stay the same during the whole call.
+const slots = Array.from({ length: SLOTS }, () => {
+  const element = $("person").content.cloneNode(true).firstElementChild;
+  $("you").after(element);
+  followShape(element);
+  return { element, stream: new MediaStream(), name: "" };
+});
+
+// "asking" until you are let in, "waiting" while you are alone, "connecting", or "talking"
+function setState(state) {
+  $("call").dataset.state = state;
+  if (state === "talking") return;
+  $("call").classList.remove("still");
+  $("call").dataset.others = 0;
+  $("call").dataset.view = "one";
+  $("you").style.gridArea = "";
+  slots.forEach(({ element }) => (element.hidden = true));
+  clearInterval(clock);
+  since = 0;
+  if (state === "waiting") setPerson(me.name, "Your camera", me.photo);
+  if (state === "asking") $("status").textContent = "Asking to join...";
+}
+
+// The bar at the bottom shows who is on the big picture.
+function setPerson(name, status, photo) {
+  if ($("name").textContent !== name) paint($("bar-photo"), name, photo);
+  $("name").textContent = name;
+  $("status").textContent = status;
+}
+
+function drawTime() {
+  const seconds = Math.floor((Date.now() - since) / 1000);
+  $("clock").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+// The server says who is where, and who is on the big picture.
+function drawPeople(people, main) {
+  if (!people.length) {
+    if (lastNames.length) wait(`${list(lastNames)} left. Your link still works.`);
+    lastNames = [];
+    return;
+  }
+  lastNames = people.map(({ name }) => name);
+  if (!since) {
+    since = Date.now();
+    drawTime();
+    clock = setInterval(drawTime, 1000);
+    stayAwake();
+    showLink(false);
+  }
+  remember(roomInLink(), lastNames);
+  setState("talking");
+  $("call").dataset.others = people.length;
+  // From three people on, everyone gets the same size. A shared screen is big, with a strip of people below.
+  const shared = people.some(({ slot, picture }) => slot === main && picture === "screen");
+  const view = people.length < 2 ? "one" : shared ? "strip" : "grid";
+  $("call").dataset.view = view;
+  const count = people.length > 1 ? `${people.length + 1} people on the call` : "On the call";
+  if (view === "grid") setPerson(list(lastNames), count);
+  tiles = [];
+  slots.forEach((slot, number) => {
+    const person = people.find((person) => person.slot === number);
+    slot.element.hidden = !person;
+    const { classList } = slot.element;
+    const big = number === main && view !== "grid";
+    classList.toggle("main", big);
+    if (!person) return;
+    classList.toggle("off", person.picture === "off" || person.paused);
+    classList.toggle("screen", person.picture === "screen");
+    classList.toggle("muted", person.muted);
+    if (big) slot.element.style.gridArea = "";
+    else tiles.push(slot.element);
+    if (slot.name !== person.name) {
+      slot.name = person.name;
+      paint(slot.element.querySelector(".avatar"), person.name);
+      slot.element.querySelector(".pill").textContent = person.name;
+    }
+    if (big) setPerson(person.name, person.paused ? "Slow connection, video paused" : count);
+  });
+  // With three people, you are a small picture on the others. With more, you have a tile of your own.
+  $("you").style.gridArea = "";
+  if (view === "strip") tiles.unshift($("you"));
+  else if (tiles.length > 2) tiles.push($("you"));
+  arrange();
+}
