@@ -104,3 +104,41 @@ async fn run(mut media: Media, mut commands: UnboundedReceiver<Command>) {
         }
     }
 }
+
+struct Media {
+    socket: UdpSocket,
+    address: SocketAddr,
+    members: HashMap<u64, Member>,
+    rooms: HashMap<String, Room>,
+}
+
+#[derive(Default)]
+struct Room {
+    members: Vec<u64>,
+    speaker: Option<(u64, Instant)>,
+}
+
+/// One person in a call.
+struct Member {
+    person: Person,
+    room: String,
+    state: Sending,
+    rtc: Rtc,
+    wake: Instant,
+
+    // What they send
+    sound_in: Option<Mid>,
+    video_in: [Option<Mid>; 2], // the full size, and the smaller ones
+    layers: [Layer; 3],
+    layers_told: Option<Vec<(&'static str, u64)>>,
+    loudness: f32,
+
+    // What they get
+    slots: Vec<Slot>,
+    main: Option<u64>,
+    can_receive: f64,
+    paused: Option<Instant>,
+    retry: Duration,
+    wish: (f64, f64),
+    people_told: Option<Tell>,
+}
