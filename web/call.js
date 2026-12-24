@@ -279,3 +279,14 @@ export class Call {
     for (const track of [this.sound, this.camera, this.screen]) track?.stop();
   }
 }
+
+// H.264 is compressed by the graphics chip on most devices, which saves memory and battery.
+function preferHardwareVideo(peer) {
+  const codecs = RTCRtpReceiver.getCapabilities?.("video")?.codecs;
+  if (!codecs) return;
+  const named = (name) => codecs.filter((codec) => codec.mimeType.toLowerCase() === `video/${name}`);
+  const wanted = [...named("h264"), ...named("vp8"), ...named("rtx")];
+  for (const line of peer.getTransceivers()) {
+    if (line.receiver.track.kind === "video") line.setCodecPreferences?.(wanted);
+  }
+}
