@@ -380,3 +380,17 @@ mod tests {
         rooms.clean_up();
         assert!(rooms.rooms.is_empty());
     }
+
+    #[test]
+    fn the_next_person_becomes_the_host() {
+        let mut rooms = Rooms::default();
+        let (mut asha, mut ravi, mut mina) = (Page::new(1, "asha"), Page::new(2, "ravi"), Page::new(3, "mina"));
+        asha.enter(&mut rooms, How::New);
+        ravi.enter(&mut rooms, How::Join);
+        rooms.allow(&asha.0, 2, true).unwrap();
+        mina.enter(&mut rooms, How::Join);
+        ravi.heard();
+        rooms.leave(1);
+        assert_eq!(ravi.heard(), [knocks(&[(3, "MINA")])]);
+        assert!(rooms.allow(&ravi.0, 3, true).unwrap().is_some());
+    }
