@@ -46,3 +46,66 @@ struct App {
     login: Option<Login>,
     next_connection: AtomicU64,
 }
+
+#[tokio::main]
+async fn main() {
+    let _ = dotenvy::dotenv();
+    // Clerk's dashboard gives the second name when you choose Next.js there.
+    let clerk_key = ["CLERK_PUBLISHABLE_KEY", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"]
+        .iter()
+        .find_map(|name| env::var(name).ok().filter(|key| !key.is_empty()));
+    let login = clerk_key.as_deref().and_then(Login::new);
+    if login.is_none() {
+        eprintln!("Nobody can log in yet: put CLERK_PUBLISHABLE_KEY in the file .env");
+    }
+    let media = start_media();
+    let app = Arc::new(App { rooms: Default::default(), media, clerk_key, login, next_connection: AtomicU64::new(1) });
+
+    let minute = app.clone();
+    tokio::spawn(async move {
+        let mut clock = interval(Duration::from_secs(60));
+        loop {
+            clock.tick().await;
+            minute.rooms.lock().unwrap().clean_up();
+        }
+    });
+
+    let web = env::var("WEB").unwrap_or("web".into());
+    let index = format!("{web}/index.html");
+    assert!(Path::new(&index).exists(), "Start alap from its main folder");
+    let router = Router::new()
+        .route("/ws", get(connect))
+        .route("/settings.json", get(settings))
+        .fallback_service(ServeDir::new(web).fallback(get(move |uri: Uri| link(uri, index))))
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")))
+        .with_state(app);
+
+    let address = env::var("ADDRESS").unwrap_or("127.0.0.1:5173".into());
+    let listener = tokio::net::TcpListener::bind(&address).await.expect("Could not use this address");
+    println!("alap is ready at http://{}", address.replace("127.0.0.1", "localhost"));
+    axum::serve(listener, router).await.unwrap();
+}
+
+/// Opens the port for video and sound. All calls share it.
+fn start_media() -> UnboundedSender<Command> {
+    str0m::crypto::from_feature_flags().install_process_default();
+    let port = env::var("MEDIA_PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(5180);
+    // The address that browsers can reach. On a server this is its public address.
+    let ip = env::var("MEDIA_IP").ok().and_then(|ip| ip.parse().ok()).or_else(own_ip);
+    let ip = ip.unwrap_or(IpAddr::from([127, 0, 0, 1]));
+    let socket = UdpSocket::bind(("0.0.0.0", port)).expect("Could not use MEDIA_PORT");
+    // Room for short bursts of video
+    let options = socket2::SockRef::from(&socket);
+    let _ = options.set_recv_buffer_size(4 << 20);
+    let _ = options.set_send_buffer_size(4 << 20);
+    socket.set_nonblocking(true).expect("Could not use MEDIA_PORT");
+    println!("Video goes through {ip}, UDP port {port}");
+    media::start(tokio::net::UdpSocket::from_std(socket).unwrap(), SocketAddr::new(ip, port))
+}
+
+/// The address of this computer in its network. This sends nothing.
+fn own_ip() -> Option<IpAddr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
