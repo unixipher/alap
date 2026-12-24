@@ -20,3 +20,16 @@ struct Claims {
     azp: Option<String>,
     sts: Option<String>,
 }
+
+impl Login {
+    /// The key looks like "pk_test_" and then the address of the Clerk application in base64.
+    pub fn new(publishable_key: &str) -> Option<Self> {
+        let coded = publishable_key.strip_prefix("pk_test_").or(publishable_key.strip_prefix("pk_live_"))?;
+        let engine = base64::engine::general_purpose::STANDARD_NO_PAD;
+        let address = String::from_utf8(engine.decode(coded.trim_end_matches('=')).ok()?).ok()?;
+        Some(Self {
+            issuer: format!("https://{}", address.strip_suffix('$')?),
+            keys: Mutex::new((JwkSet { keys: vec![] }, None)),
+            web: reqwest::Client::builder().timeout(Duration::from_secs(8)).build().ok()?,
+        })
+    }
