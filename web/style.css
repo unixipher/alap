@@ -75,3 +75,53 @@ h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
 }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .big { width: 5rem; height: 5rem; font-size: 2rem; }
+
+/* ---------- pages: one big white panel ---------- */
+
+.page, #call { display: none; }
+[data-page="loading"] #loading, [data-page="login"] #login, [data-page="home"] #home, [data-page="join"] #join { display: flex; }
+[data-page="call"] #call { display: grid; }
+[data-page="call"] header { display: none; }
+
+.page {
+  min-height: calc(100dvh - 2 * var(--gap));
+  margin: var(--gap);
+  padding: 6rem 1.25rem 3.5rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  border-radius: var(--round);
+  background: var(--white);
+  text-align: center;
+}
+
+header {
+  position: absolute;
+  inset: var(--gap) var(--gap) auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+}
+.brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 500; font-size: 1.35rem; letter-spacing: -0.02em; }
+.brand img { width: 2.75rem; height: 2.75rem; }
+
+#account {
+  position: absolute;
+  top: calc(100% - 0.7rem);
+  right: clamp(1rem, 2.5vw, 1.75rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: calc(100vw - 4rem);
+  padding: 1.6rem 2rem;
+  border-radius: 2rem;
+  background: var(--white);
+  box-shadow: 0 12px 50px rgba(31, 38, 41, 0.16);
+  overflow-wrap: anywhere;
+}
+#account .big { margin-bottom: 0.5rem; }
+#account .circle { margin-top: 1rem; }
