@@ -653,3 +653,54 @@ impl Media {
         keyframes.into_iter().for_each(|(id, layer)| self.ask_keyframe(id, layer));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picture_fits_the_internet() {
+        let layers = |left, now: &[_], equal| -> Vec<_> {
+            share(left, now, equal).into_iter().map(|share| share.map(|(layer, _)| layer)).collect()
+        };
+        assert_eq!(share(0.3e6, &[None], false), [Some((2, 0.3e6))]);
+        assert_eq!(share(0.05e6, &[Some(2)], false), [None]); // sound only
+        assert_eq!(layers(2.4e6, &[None; 2], false), [Some(1), Some(0)]);
+        assert_eq!(layers(2.4e6, &[Some(2), Some(0)], false), [Some(2), Some(0)]); // stays when it is almost enough
+        assert_eq!(layers(0.2e6, &[None; 3], true), [Some(0), None, None]);
+        assert_eq!(layers(2e6, &[None; 3], true), [Some(1); 3]);
+        assert_eq!(layers(20e6, &[None; 3], true), [Some(2), Some(1), Some(1)]);
+        assert_eq!(layers(20e6, &[None; 3], false), [Some(2), Some(0), Some(0)]);
+        assert_eq!(layers(20e6, &[None; 2], true), [Some(2); 2]);
+        assert_eq!(layers(20e6, &[None; 7], true), [Some(1); 7]);
+        // Nobody gets more than there is.
+        for left in [1e6, 2e6, 4e6, 9e6] {
+            let sum: f64 = share(left, &[None; 3], true).iter().flatten().map(|(_, rate)| rate).sum();
+            assert!(sum <= left + 1.0);
+        }
+
+        assert!(!differ(&[("f", 10_000_000)], &[("f", 9_000_000)]));
+        assert!(differ(&[("f", 10_000_000)], &[("f", 5_000_000)]));
+        assert!(differ(&[("f", 10_000_000)], &[("h", 10_000_000)]));
+    }
+
+    #[test]
+    fn a_missing_layer_is_replaced() {
+        assert_eq!(nearest_live(2, [true, true, true]), Some(2));
+        assert_eq!(nearest_live(2, [true, false, false]), Some(0));
+        assert_eq!(nearest_live(0, [false, false, true]), Some(2));
+        assert_eq!(nearest_live(1, [false; 3]), None);
+    }
+
+    #[test]
+    fn time_runs_on_when_the_source_changes() {
+        let start = Instant::now();
+        let mut clock = Clock::default();
+        assert_eq!(clock.time(MediaTime::from_90khz(900_000), start).numer(), 900_000);
+        let later = start + Duration::from_millis(100);
+        let other = MediaTime::from_90khz(50);
+        clock.change_source(other, later);
+        assert_eq!(clock.time(other, later).numer(), 909_000);
+        assert_eq!(clock.time(MediaTime::from_90khz(1550), later).numer(), 910_500);
+    }
+}
