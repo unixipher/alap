@@ -2,6 +2,7 @@
 //
 // You start a call and get a link such as ourdomain.com/AbX4. Whoever opens it asks to join, and you let them in.
 
+import { canBlur } from "./blur.js";
 import { Call, openCamera, SLOTS } from "./call.js";
 import * as account from "./login.js";
 import * as sound from "./sound.js";
@@ -228,7 +229,11 @@ async function enter(id, how) {
         knocks: drawKnocks,
         answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
         people: drawPeople,
-        code: (code) => ($("code").textContent = code),
+        code: (code) => $("code").replaceChildren(...code.split(" ").flatMap((part) => {
+          const group = document.createElement("span");
+          group.textContent = part;
+          return [group, " "]; // the space is for copying
+        })),
         reaction: (slot, emoji) => drawReaction(slots[slot].element, emoji),
         layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
         out(reason) {
@@ -293,7 +298,7 @@ whenPressed($("copy"), async () => {
   }, 2000);
 });
 $("send").hidden = !navigator.share;
-whenPressed($("send"), () => navigator.share({ title: "alap", text: "Join my video call", url: link() }));
+whenPressed($("send"), () => navigator.share({ title: "Alap", text: "Join my video call", url: link() }));
 
 // People who want to join
 function drawKnocks(people) {
@@ -309,7 +314,7 @@ function drawKnocks(people) {
     yes.onclick = () => room?.send({ type: "allow", id, yes: true });
     return knock;
   }));
-  document.title = people.length ? `${people[0].name} wants to join` : "alap";
+  document.title = people.length ? `${people[0].name} wants to join` : "Alap";
 }
 
 // ---------- the call page ----------
@@ -335,7 +340,8 @@ followShape($("you"));
 
 // The places of the other people. They stay the same during the whole call.
 const slots = Array.from({ length: SLOTS }, () => {
-  const element = $("person").content.cloneNode(true).firstElementChild;
+  // Not cloneNode: Safari never shows a video that was made inside a template.
+  const element = document.importNode($("person").content, true).firstElementChild;
   $("you").after(element);
   followShape(element);
   return { element, stream: new MediaStream(), name: "" };
@@ -422,7 +428,13 @@ function drawPeople(people, main) {
     const big = number === main && view !== "grid";
     classList.toggle("main", big);
     if (!person) return;
-    classList.toggle("off", person.picture === "off" || person.paused);
+    const off = person.picture === "off" || person.paused;
+    if (!off && classList.contains("off") && slot.name === person.name) {
+      // Their camera comes back: soft first, then sharp.
+      classList.add("starting");
+      newPicture(slot.element.querySelector("video")).then(() => setTimeout(() => classList.remove("starting"), 150));
+    }
+    classList.toggle("off", off);
     classList.toggle("screen", person.picture === "screen");
     classList.toggle("muted", person.muted);
     classList.toggle("turning", person.turning);
@@ -511,6 +523,7 @@ async function openCall(name) {
   $("ask-text").textContent = `${name ?? "Someone"} will let you in soon.`;
   $("link").textContent = "";
   drawKnocks([]);
+  mine.startWithBlur()?.catch((error) => console.warn(error));
   drawButtons();
   show("call");
   if (sound.wantsQuiet()) mine.useMicrophone(mine.microphone, true).catch((error) => console.warn(error));
@@ -527,11 +540,13 @@ function leave() {
   awake?.release();
   call = room = stopWatching = awake = null;
   $("mine").srcObject = null;
+  cover?.remove();
+  cover = null;
   for (const { element, stream } of slots) {
     element.querySelector("video").srcObject = null;
     stream.getTracks().forEach((track) => stream.removeTrack(track));
   }
-  document.title = "alap";
+  document.title = "Alap";
   clearInterval(clock);
   since = 0;
   toggleMenu(false);
@@ -555,19 +570,23 @@ function drawButtons() {
   const { muted, camera, screen } = call;
   icon($("mic"), muted ? "mic-off" : "mic", muted ? "Unmute" : "Mute", muted);
   icon($("camera"), camera ? "video" : "video-off", camera ? "Turn camera off" : "Turn camera on", !camera);
-  navigator.mediaSession?.setMicrophoneActive?.(!muted);
-  navigator.mediaSession?.setCameraActive?.(Boolean(camera));
+  navigator.mediaSession?.setMicrophoneActive?.(!muted)?.catch(() => {});
+  navigator.mediaSession?.setCameraActive?.(Boolean(camera))?.catch(() => {});
   $("you").classList.toggle("muted", muted);
   $("you").classList.toggle("screen", Boolean(screen));
   $("you").classList.toggle("off", !screen && !camera);
   icon($("quiet"), "wave", "Noise cancellation", call.quiet);
+  for (const button of $("levels").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.level === call.blur);
   $("sharing").hidden = !screen;
   $("share").hidden = Boolean(screen) || !navigator.mediaDevices.getDisplayMedia; // phones cannot share
-  const picture = screen ?? camera;
+  const { picture } = call;
   const mine = $("mine");
   mine.classList.toggle("mirror", !screen && call.facing === "user");
   $("flip").hidden = !canFlip || !camera || Boolean(screen);
-  if (mine.srcObject?.getVideoTracks()[0] !== picture) mine.srcObject = picture ? new MediaStream([picture]) : null;
+  if (mine.srcObject?.getVideoTracks()[0] !== picture) {
+    mine.srcObject = picture ? new MediaStream([picture]) : null;
+    if (picture && isPhone) picture.onunmute = refreshMine; // the camera may come back later than the page
+  }
 }
 
 whenPressed($("mic"), () => {
@@ -575,32 +594,70 @@ whenPressed($("mic"), () => {
   sound.play(call.muted ? "off" : "on");
 });
 whenPressed($("camera"), async () => {
-  await call.setCamera(!call.camera);
+  if (call.camera) {
+    if (!call.screen) keepPicture();
+    await call.setCamera(false);
+  } else if (call.screen) {
+    await call.setCamera(true);
+  } else {
+    await softly(() => call.setCamera(true));
+  }
   sound.play(call?.camera ? "on" : "off");
 });
-// Your last picture stays, soft, until the other camera has one.
-whenPressed($("flip"), async () => {
+// Your last picture stays, soft, until the camera has a new one.
+let cover = null;
+function keepPicture() {
   const mine = $("mine");
-  const cover = Object.assign(document.createElement("canvas"), { className: "cover", width: 160 });
-  cover.height = Math.round((160 * mine.videoHeight) / mine.videoWidth) || 90;
+  if (!mine.videoWidth) return;
+  cover?.remove();
+  cover = Object.assign(document.createElement("canvas"), { className: "cover", width: 240 });
+  cover.height = Math.round((240 * mine.videoHeight) / mine.videoWidth);
   const draw = cover.getContext("2d");
   if (mine.classList.contains("mirror")) {
-    draw.translate(160, 0);
+    draw.translate(240, 0);
     draw.scale(-1, 1);
   }
-  draw.drawImage(mine, 0, 0, 160, cover.height);
+  draw.drawImage(mine, 0, 0, 240, cover.height);
   mine.after(cover);
+}
+
+const newPicture = (video) => new Promise((done) => {
+  video.requestVideoFrameCallback?.(() => done());
+  setTimeout(done, 1500);
+});
+
+const painted = () => new Promise((done) => {
+  requestAnimationFrame(() => requestAnimationFrame(done));
+  setTimeout(done, 200); // nothing gets painted while the page is hidden
+});
+
+// Safari may draw a new video in a small box until something on the page moves. So move it a little.
+async function settle(video) {
+  await newPicture(video);
+  video.style.scale = "1.001";
+  await painted();
+  video.style.scale = "";
+  await painted();
+}
+
+async function softly(change) {
+  const old = cover;
   $("you").classList.add("turning");
   try {
-    await call.flipCamera();
-    await new Promise((done) => {
-      mine.requestVideoFrameCallback?.(done);
-      setTimeout(done, 1500);
-    });
+    await painted(); // cover it first, as the picture is gone when the camera stops
+    await change();
+    if (call?.camera) await settle($("mine"));
   } finally {
     $("you").classList.remove("turning");
-    setTimeout(() => cover.remove(), 400);
+    setTimeout(() => {
+      old?.remove();
+      if (cover === old) cover = null;
+    }, 400);
   }
+}
+whenPressed($("flip"), () => {
+  keepPicture();
+  return softly(() => call.flipCamera());
 });
 whenPressed($("share"), () => call.startSharing());
 whenPressed($("unshare"), () => call.stopSharing());
@@ -612,6 +669,9 @@ function toggleMenu(open) {
   $("more").setAttribute("aria-expanded", open);
   $("code-option").hidden = !since;
   $("float-option").hidden = !canFloat || !since;
+  // The browser floats a video only right after a click, so it has to be ready before.
+  if (open && since) prepareFloating();
+  else if (!opening && !isFloating()) emptyFloating();
 }
 $("more").onclick = () => toggleMenu($("menu").hidden);
 addEventListener("click", ({ target }) => $("menu").hidden || target.closest("#menu, #more") || toggleMenu(false));
@@ -645,6 +705,17 @@ whenPressed($("quiet"), async () => {
   await call.setQuiet(on);
 });
 
+// The first time, this loads what finds you in the picture, so it takes a moment. You can still use the other buttons.
+for (const button of $("levels").querySelectorAll("button")) {
+  button.onclick = async () => {
+    const levels = button.closest("#levels");
+    levels.classList.add("busy");
+    await call.setBlur(button.dataset.level).catch((error) => console.warn(error));
+    levels.classList.remove("busy");
+  };
+}
+canBlur().then((yes) => ($("blur-option").hidden = !yes));
+
 function drawSounds() {
   const on = sound.wantsSounds();
   $("sounds").setAttribute("aria-pressed", on);
@@ -659,23 +730,26 @@ drawSounds();
 // ---------- picture in picture ----------
 //
 // A small window over all other apps, as in Google Meet. It opens by itself when you go to another tab.
-// On computers, the call itself moves into it with its buttons, so nothing is shown twice. Phones can
-// float only one video, with the person who is on the big picture or speaks.
+// The call itself moves into it with its buttons, so nothing is shown twice. Safari can float only one video,
+// with the person who is on the big picture or speaks. Phones and tablets do not have it.
 
 let mainSlot = null;
 let opening = false;
 let openedItself = false;
 const floating = $("floating");
 const hasWindows = "documentPictureInPicture" in window;
-const canFloat = hasWindows || document.pictureInPictureEnabled;
+// Only on computers. An iPad says it is a Mac, but no Mac has a touch screen.
+const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const canFloat = !isMobile && (hasWindows || document.pictureInPictureEnabled);
 const isFloating = () => Boolean(small) || document.pictureInPictureElement === floating;
 
 async function startFloating() {
-  if (opening || isFloating() || !since) return;
+  if (!canFloat || opening || isFloating() || !since) return;
   opening = true;
   try {
     if (hasWindows) await moveCallOut().catch((error) => (console.warn(error), floatVideo()));
     else await floatVideo();
+    toggleMenu(false);
   } finally {
     opening = false;
   }
@@ -690,13 +764,13 @@ function stopFloating() {
     old.close();
   }
   if (document.pictureInPictureElement === floating) document.exitPictureInPicture().catch(() => {});
-  floating.srcObject = null;
+  emptyFloating();
 }
 
 async function moveCallOut() {
   const opened = await documentPictureInPicture.requestWindow({ width: 400, height: 300 });
   const page = opened.document;
-  page.title = "alap";
+  page.title = "Alap";
   page.documentElement.lang = "en";
   page.body.dataset.page = "call";
   page.body.className = "small-window";
@@ -734,32 +808,80 @@ function afterMove() {
 $("return").onclick = stopFloating;
 
 async function floatVideo() {
-  floating.srcObject = new MediaStream();
-  fillFloating();
-  const ready = floating.srcObject.getVideoTracks().length
-    && await new Promise((done) => {
-      floating.onloadedmetadata = () => done(true);
-      setTimeout(() => done(floating.readyState > 0), 2000);
-    });
+  prepareFloating();
   try {
-    if (!ready) throw new Error("No picture yet");
+    if (!floating.readyState) {
+      await new Promise((done) => {
+        floating.onloadedmetadata = done;
+        setTimeout(done, 2000);
+      });
+    }
     await floating.requestPictureInPicture();
   } catch (error) {
-    floating.srcObject = null;
+    emptyFloating();
     throw error;
   }
 }
 
+function prepareFloating() {
+  if (hasWindows || !canFloat || floating.srcObject) return;
+  floating.srcObject = new MediaStream();
+  fillFloating();
+}
+
+function emptyFloating() {
+  floating.srcObject = null;
+  card?.stop();
+  card = null;
+}
+
+// The person on the big picture, or a card with their initials when there is no video.
+let card = null;
+function mainPicture() {
+  const person = lastPeople.find(({ slot }) => slot === mainSlot);
+  const [video] = slots[mainSlot]?.stream.getVideoTracks() ?? [];
+  const needsCard = !video || !person || person.picture === "off" || person.paused;
+  if (!needsCard || card?.name !== person?.name) {
+    card?.stop();
+    card = needsCard ? makeCard(person?.name ?? "") : null;
+  }
+  return card?.track ?? video;
+}
+
 function fillFloating() {
   if (!floating.srcObject) return;
-  const [track] = slots[mainSlot]?.stream.getVideoTracks() ?? [];
-  if (track && floating.srcObject.getVideoTracks()[0] !== track) floating.srcObject = new MediaStream([track]);
+  const track = mainPicture();
+  if (floating.srcObject.getVideoTracks()[0] === track) return;
+  floating.srcObject = new MediaStream([track]);
+  floating.play().catch(() => {});
+}
+
+function makeCard(name) {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 240 });
+  const pen = canvas.getContext("2d");
+  const [track] = canvas.captureStream(2).getTracks();
+  const draw = () => {
+    pen.fillStyle = "#edf1f2";
+    pen.fillRect(0, 0, 320, 240);
+    pen.fillStyle = "#f05a00";
+    pen.beginPath();
+    pen.arc(160, 120, 56, 0, 2 * Math.PI);
+    pen.fill();
+    pen.fillStyle = "#fff";
+    pen.font = '500 44px "DM Sans", system-ui, sans-serif';
+    pen.textAlign = "center";
+    pen.textBaseline = "middle";
+    pen.fillText(initials(name), 160, 123);
+  };
+  draw();
+  const again = setInterval(draw, 500); // a still picture sends nothing
+  return { name, track, stop: () => (clearInterval(again), track.stop()) };
 }
 
 const drawFloating = () => $("float").setAttribute("aria-pressed", isFloating());
 floating.onenterpictureinpicture = drawFloating;
 floating.onleavepictureinpicture = () => {
-  floating.srcObject = null;
+  emptyFloating();
   openedItself = false;
   drawFloating();
 };
@@ -781,7 +903,18 @@ const systemButtons = {
   togglecamera: () => $("camera").click(),
   hangup: () => $("end").click(),
 };
+// A phone stops the camera while you are away. When it is back, your picture starts anew, in the right size.
+function refreshMine() {
+  const mine = $("mine");
+  const [track] = mine.srcObject?.getVideoTracks() ?? [];
+  if (document.hidden || small || !track) return;
+  mine.srcObject = new MediaStream([track]);
+  mine.play().catch(() => {});
+  settle(mine);
+}
+const isPhone = matchMedia("(pointer: coarse)").matches;
 document.addEventListener("visibilitychange", () => {
+  if (isPhone) refreshMine();
   if (!document.hidden && openedItself) stopFloating();
 });
 
@@ -793,6 +926,14 @@ function stayAwake() {
   idle = setTimeout(() => $("menu").hidden && $("call").classList.add("still"), 3500);
 }
 for (const event of ["pointermove", "pointerdown", "keydown"]) $("call").addEventListener(event, stayAwake);
+// A browser may not start sound by itself. Then the next tap does it.
+function playAll() {
+  for (const { element } of slots) {
+    const video = element.querySelector("video");
+    if (video.srcObject && video.paused) video.play().catch(() => {});
+  }
+}
+$("call").addEventListener("click", playAll);
 
 // ---------- start ----------
 

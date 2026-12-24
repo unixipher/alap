@@ -1,4 +1,4 @@
-# alap
+# Alap
 
 Simple video calls in the browser. Log in with Google, start a call, and send the link, such as `ourdomain.com/AbX4`.
 
@@ -30,6 +30,8 @@ It must pass on WebSockets and keep the `Host` header.
 - On slow internet the bitrate goes down first, then the size of the picture. Sound goes on when video is not possible any more.
 - All video goes through the server, so it needs good internet: for each person up to about 15 Mbit/s in and 25 Mbit/s out.
 - Calls are end-to-end encrypted: the browsers lock video and sound for each other, and the server cannot open them. It still knows who is in a call, when, how loud they are, and their reactions. The keys go through the server too, locked. To be sure that it does not cheat, compare the security code in the smiley menu.
+- Background blur is off until you choose low, medium or high in the smiley menu. It happens on your device, needs about 80 MB more memory while it is on, and frees it when you turn it off. `web/blur/` has what finds you in the picture, made by Google (Apache License 2.0). Browsers that cannot do it do not show it.
+- Picture in picture is only for computers.
 - Two minutes after everyone has left, a link is free for anyone.
 - Recent calls are saved only in the browser.
 - One person can try at most 30 links in a minute, so guessing a code takes very long.

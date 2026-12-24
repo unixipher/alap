@@ -17,7 +17,7 @@ function script(src, key) {
 // Calls `next` with the person who is logged in, or null, each time that changes.
 export async function onUser(next) {
   const { clerkKey } = await (await fetch("/settings.json")).json();
-  if (!clerkKey) throw new Error("Login is not set up yet. Put CLERK_PUBLISHABLE_KEY in the file .env and start alap again.");
+  if (!clerkKey) throw new Error("Login is not set up yet. Put CLERK_PUBLISHABLE_KEY in the file .env and start Alap again.");
   const address = atob(clerkKey.split("_")[2]).slice(0, -1);
   await script(`https://${address}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`, clerkKey);
   clerk = window.Clerk;

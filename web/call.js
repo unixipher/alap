@@ -2,6 +2,7 @@
 // You send your video once. The server passes it on, and sends you the video of the others.
 
 import { canLock, CONNECTION, Lock } from "./lock.js";
+import { blurBackground, setWantedBlur, wantedBlur } from "./blur.js";
 import { mix, takeNoiseOut, wantsQuiet } from "./sound.js";
 
 export const SLOTS = 7; // the most other people in a call
@@ -77,6 +78,10 @@ export class Call {
     this.wiring = Promise.resolve();
     this.turning = false;
     this.camera = stream.getVideoTracks()[0] ?? null;
+    this.blur = "off";
+    this.blurred = null; // makes the picture with a blurred background
+    this.cameraWork = Promise.resolve();
+    this.ending = new AbortController();
     this.facing = "user"; // or "environment", the camera on the back of a phone
     this.screen = null;
     this.peer = null;
@@ -259,7 +264,7 @@ export class Call {
 
   // ---------- what you send ----------
 
-  get picture() { return this.screen ?? this.camera; }
+  get picture() { return this.screen ?? this.blurred?.track ?? this.camera; }
   get muted() { return this.silent; }
   set muted(yes) {
     this.silent = yes;
@@ -328,17 +333,101 @@ export class Call {
     this.on.changed();
   }
 
+  // Blur takes a moment to start. So changes to the camera wait for each other.
+  inOrder(change) {
+    const work = this.cameraWork.then(() => (this.over ? null : change()));
+    this.cameraWork = work.catch(() => {});
+    return work;
+  }
+
   // Really turns the camera off, so its light goes out and its memory is freed.
-  async setCamera(on) {
-    if (on) {
-      const camera = await this.findCamera();
-      if (this.over) return camera.stop();
-      this.camera = camera;
-    } else {
-      this.camera?.stop();
-      this.camera = null;
+  setCamera(on) {
+    return this.inOrder(async () => {
+      if (on && !this.camera) await this.takeCamera(await this.findCamera());
+      if (!on) this.dropCamera();
+      await this.showPicture();
+    });
+  }
+
+  dropCamera() {
+    this.camera?.stop();
+    this.blurred?.stop();
+    this.camera = this.blurred = null;
+  }
+
+  // With blur, nobody gets the picture before it is blurred. When that fails, the camera stays off.
+  async takeCamera(camera) {
+    let blurred = null;
+    if (camera && this.blur !== "off") {
+      try {
+        blurred = await this.makeBlur(camera, this.blur);
+      } catch (error) {
+        camera.stop();
+        this.camera = null;
+        this.blur = "off";
+        throw error;
+      }
     }
-    await this.showPicture();
+    this.blurred?.stop();
+    this.camera = camera;
+    this.blurred = blurred;
+    if (this.over) this.dropCamera();
+  }
+
+  async makeBlur(camera, level) {
+    const made = await blurBackground(camera, level, () => {
+      if (this.blurred !== made) return;
+      this.blur = "off";
+      this.dropCamera();
+      this.showPicture().catch((error) => console.warn(error));
+    }, this.ending.signal);
+    return made;
+  }
+
+  // For the start of a call, when you had blur on the last time.
+  startWithBlur() {
+    const { camera } = this;
+    if (!camera || wantedBlur() === "off") return null;
+    this.blur = wantedBlur();
+    this.camera = null; // at once, so nobody sees the picture without blur
+    return this.inOrder(async () => {
+      try {
+        await this.takeCamera(camera);
+      } finally {
+        if (!this.over) await this.showPicture();
+      }
+    }).finally(() => this.over && camera.stop());
+  }
+
+  setBlur(level) {
+    return this.inOrder(() => this.changeBlur(level));
+  }
+
+  async changeBlur(level) {
+    const before = this.blur;
+    this.blur = level;
+    this.on.changed();
+    try {
+      if (level === "off") {
+        const old = this.blurred;
+        this.blurred = null;
+        await this.showPicture();
+        old?.stop();
+      } else if (this.blurred) {
+        this.blurred.setLevel(level);
+      } else if (this.camera) {
+        const { camera } = this;
+        const blurred = await this.makeBlur(camera, level);
+        if (this.over || this.camera !== camera) return blurred.stop();
+        this.blurred = blurred;
+        await this.showPicture();
+      }
+      setWantedBlur(level);
+    } catch (error) {
+      this.blur = before;
+      this.on.changed();
+      throw error;
+    }
   }
 
   async findCamera() {
@@ -347,11 +436,16 @@ export class Call {
   }
 
   // Changes between the front and the back of a phone. Phones open only one camera at a time.
-  async flipCamera() {
+  flipCamera() {
+    return this.inOrder(() => this.takeOtherCamera());
+  }
+
+  async takeOtherCamera() {
     const before = this.facing;
     this.turning = true;
     this.on.changed(); // the others see a soft picture instead of a frozen one
     this.camera?.stop();
+    this.blurred?.stop(); // so there are never two at a time
     this.facing = before === "user" ? "environment" : "user";
     let camera = null;
     try {
@@ -361,11 +455,15 @@ export class Call {
       this.facing = before;
       camera = await this.findCamera().catch(() => null);
     }
-    this.turning = false;
-    if (this.over) return camera?.stop();
-    this.camera = camera;
-    this.on.changed(); // you see it at once
-    await this.showPicture();
+    try {
+      await this.takeCamera(camera);
+    } finally {
+      this.turning = false;
+      if (!this.over) {
+        this.on.changed(); // you see it at once
+        await this.showPicture();
+      }
+    }
   }
 
   async startSharing() {
@@ -393,9 +491,10 @@ export class Call {
 
   end() {
     this.over = true;
+    this.ending.abort();
     this.disconnect();
     this.lock.close();
-    for (const part of [this.microphone, this.filter, this.mixer, this.tabSound, this.camera, this.screen]) part?.stop();
+    for (const part of [this.microphone, this.filter, this.mixer, this.tabSound, this.camera, this.blurred, this.screen]) part?.stop();
   }
 }
 

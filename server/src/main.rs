@@ -1,4 +1,4 @@
-//! The alap server. It shows the website and passes video and sound between the people of a call.
+//! The Alap server. It shows the website and passes video and sound between the people of a call.
 
 mod login;
 mod media;
@@ -73,7 +73,7 @@ async fn main() {
 
     let web = env::var("WEB").unwrap_or("web".into());
     let index = format!("{web}/index.html");
-    assert!(Path::new(&index).exists(), "Start alap from its main folder");
+    assert!(Path::new(&index).exists(), "Start Alap from its main folder");
     let router = Router::new()
         .route("/ws", get(connect))
         .route("/settings.json", get(settings))
@@ -87,7 +87,7 @@ async fn main() {
 
     let address = env::var("ADDRESS").unwrap_or("127.0.0.1:5173".into());
     let listener = tokio::net::TcpListener::bind(&address).await.expect("Could not use this address");
-    println!("alap is ready at http://{}", address.replace("127.0.0.1", "localhost"));
+    println!("Alap is ready at http://{}", address.replace("127.0.0.1", "localhost"));
     axum::serve(listener, router).await.unwrap();
 }
 
@@ -139,7 +139,7 @@ fn fill_in(page: &str, is_call: bool, host: &str) -> String {
     let host = if is_safe { host } else { "" };
     let is_local = host.starts_with("localhost") || host.starts_with("127.");
     let site = format!("{}://{host}", if is_local { "http" } else { "https" });
-    let title = if is_call { "Join my video call" } else { "alap: simple video calls" };
+    let title = if is_call { "Join my video call" } else { "Alap: simple video calls" };
     page.replace("{title}", title).replace("{site}", &site)
 }
 
@@ -246,7 +246,7 @@ mod tests {
     fn shared_links_show_the_logo() {
         let page = "{title} {site}/preview.png";
         assert_eq!(fill_in(page, true, "ourdomain.com"), "Join my video call https://ourdomain.com/preview.png");
-        assert_eq!(fill_in(page, false, "localhost:5173"), "alap: simple video calls http://localhost:5173/preview.png");
+        assert_eq!(fill_in(page, false, "localhost:5173"), "Alap: simple video calls http://localhost:5173/preview.png");
         assert!(!fill_in(page, true, "\"><script>").contains('<'));
     }
 }

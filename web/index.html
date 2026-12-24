@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>alap</title>
+<title>Alap</title>
 <meta name="description" content="Simple video calls. Start a call and send the link.">
 <meta name="theme-color" content="#edf1f2">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.png">
 <!-- What other apps show when someone shares a link. The server fills in {title} and {site}. -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="alap">
+<meta property="og:site_name" content="Alap">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="Simple video calls in the browser. Nothing to install.">
 <meta property="og:image" content="{site}/preview.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The alap logo">
+<meta property="og:image:alt" content="The Alap logo">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&display=swap" media="print" onload="this.media='all'">
@@ -51,7 +51,7 @@
 </svg>
 
 <header>
-  <div class="brand"><img src="/icon.svg" alt="">alap</div>
+  <div class="brand"><img src="/icon.svg" alt="">Alap</div>
   <button class="circle small avatar" id="me" aria-label="Your account" aria-expanded="false" hidden></button>
   <section id="account" hidden>
     <span class="avatar big" id="account-photo"></span>
@@ -144,6 +144,15 @@
     <div id="menu" hidden>
       <div id="reactions"></div>
       <label class="option">Noise cancellation <button class="circle" id="quiet" aria-label="Noise cancellation"><svg><use href="#i-wave"/></svg></button></label>
+      <div class="option" id="blur-option" role="group" aria-label="Background blur" hidden>
+        <span>Background blur</span>
+        <div id="levels">
+          <label><button class="circle" data-level="off" aria-label="No blur"><i></i></button>Off</label>
+          <label><button class="circle" data-level="low" aria-label="Low blur"><i></i></button>Low</label>
+          <label><button class="circle" data-level="medium" aria-label="Medium blur"><i></i></button>Medium</label>
+          <label><button class="circle" data-level="high" aria-label="High blur"><i></i></button>High</label>
+        </div>
+      </div>
       <label class="option" id="float-option">Picture in picture <button class="circle" id="float" aria-label="Picture in picture"><svg><use href="#i-float"/></svg></button></label>
       <label class="option">Sounds <button class="circle" id="sounds" aria-label="Sounds"><svg><use href="#i-bell"/></svg></button></label>
       <div class="option" id="code-option">

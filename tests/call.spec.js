@@ -728,3 +728,111 @@ test("the microphone never picks up the speakers, and a tab is heard only while 
   await button(asha, "Unmute").click();
   await expect.poll(() => loudness(lila)).toBeGreaterThan(0.01);
 });
+
+test("a camera that is turned on starts soft, for you and for the others", async ({ context }) => {
+  const [asha, link] = await start(context, "Vik Rao");
+  const lila = await join(context, asha, link, "Wina Das");
+  await expect.poll(() => main(lila).evaluate((v) => v.videoWidth)).toBeGreaterThan(0);
+  const watch = (page, name) => page.evaluate((name) => {
+    window.soft = 0;
+    new MutationObserver(() => (window.soft += document.querySelectorAll(name).length))
+      .observe(document.getElementById("call"), { subtree: true, attributeFilter: ["class"] });
+  }, name);
+  await watch(asha, "#you.turning");
+  await watch(lila, ".person.main.starting");
+  await button(asha, "Turn camera off").click();
+  await expect(lila.locator(".person.main.off")).toBeVisible();
+  expect(await asha.evaluate(() => window.soft)).toBe(0);
+  await button(asha, "Turn camera on").click();
+  await expect(lila.locator(".person.main.off")).toHaveCount(0);
+  await expect(lila.locator(".person.main.starting")).toHaveCount(0);
+  await expect(asha.locator("#you.turning, .cover")).toHaveCount(0);
+  expect(await asha.evaluate(() => window.soft)).toBeGreaterThan(0);
+  expect(await lila.evaluate(() => window.soft)).toBeGreaterThan(0);
+});
+
+test("on a phone, your own picture starts anew when you come back to the page", async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 664 }, permissions: ["camera", "microphone"] });
+  await context.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  const page = await open(context, "Zubin Roy");
+  await button(page, "Start a call").click();
+  await videoMoves(page.locator("#mine"));
+  const again = await page.evaluate(async () => {
+    const mine = document.getElementById("mine");
+    const before = mine.srcObject;
+    document.dispatchEvent(new Event("visibilitychange"));
+    return mine.srcObject !== before && mine.srcObject.getVideoTracks()[0] === before.getVideoTracks()[0];
+  });
+  expect(again).toBe(true);
+  await videoMoves(page.locator("#mine"));
+  await expect.poll(() => page.locator("#mine").evaluate((v) => v.style.scale)).toBe("");
+  await context.close();
+});
+
+test("picture in picture is only on computers", async ({ context }) => {
+  const [asha, link] = await start(context, "Abir Pal");
+  const devices = {
+    "Bela Roy": ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Mobile/15E148", 5, false],
+    "Chitra Sen": ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/26.0 Safari/605.1.15", 5, false],
+    "Dipa Das": ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/159.0.0.0", 0, true],
+    "Esha Dey": ["Mozilla/5.0 (Linux; Android 16) Chrome/159.0.0.0 Mobile", 5, false],
+  };
+  for (const [name, [agent, touches, has]] of Object.entries(devices)) {
+    const page = await context.newPage();
+    await page.addInitScript(([agent, touches]) => {
+      delete window.documentPictureInPicture;
+      Object.defineProperty(navigator, "userAgent", { value: agent });
+      Object.defineProperty(navigator, "maxTouchPoints", { value: touches });
+    }, [agent, touches]);
+    await page.goto(`${link}?as=${name}`);
+    await button(page, "Join the call").click();
+    await button(asha, `Allow ${name}`).click();
+    await expect(page.locator("#call[data-state=talking]")).toBeVisible();
+    await button(page, "Reactions and more").click();
+    await expect(page.getByText("Noise cancellation")).toBeVisible();
+    await expect(page.getByText("Picture in picture")).toBeVisible({ visible: has });
+    await page.close();
+  }
+});
+
+test("the blur of your background can be low, medium or high, and goes away completely", async ({ context }) => {
+  const [asha, link] = await start(context, "Gita Nag");
+  const bela = await open(context, "Hiya Sur", link);
+  await button(bela, "Join the call").click();
+  await button(asha, "Allow Hiya Sur").click();
+  await videoMoves(bela.locator(".person.main video"));
+  await button(asha, "Reactions and more").click();
+  const track = () => asha.evaluate(() => document.getElementById("mine").srcObject.getVideoTracks()[0].constructor.name);
+  const isOn = (name) => expect(button(asha, name)).toHaveAttribute("aria-pressed", "true");
+  await isOn("No blur");
+  expect(asha.workers().some((worker) => worker.url().includes("blur"))).toBe(false);
+  for (const name of ["Low blur", "Medium blur", "High blur"]) {
+    await button(asha, name).click();
+    await isOn(name);
+    await expect.poll(track, { timeout: 20_000 }).toBe("MediaStreamTrackGenerator");
+    expect(asha.workers().filter((worker) => worker.url().includes("blur")).length).toBe(1);
+  }
+  await videoMoves(asha.locator("#mine"));
+  await videoMoves(bela.locator(".person.main video"));
+
+  await button(asha, "No blur").click();
+  await expect.poll(track).toBe("MediaStreamTrack");
+  await expect.poll(() => asha.workers().filter((worker) => worker.url().includes("blur")).length).toBe(0);
+  await videoMoves(bela.locator(".person.main video"));
+});
+
+test("a call that starts with blur never shows the picture without it", async ({ context }) => {
+  await context.addInitScript(() => {
+    localStorage.blur = "medium";
+    window.seen = [];
+    const { set, get } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "srcObject");
+    Object.defineProperty(HTMLMediaElement.prototype, "srcObject", { get, set(stream) {
+      if (this.id === "mine" && stream) window.seen.push(stream.getVideoTracks()[0]?.constructor.name);
+      set.call(this, stream);
+    } });
+  });
+  const [asha] = await start(context, "Ila Kar");
+  await expect.poll(() => asha.evaluate(() => window.seen.length), { timeout: 20_000 }).toBeGreaterThan(0);
+  expect(await asha.evaluate(() => window.seen.every((name) => name === "MediaStreamTrackGenerator"))).toBe(true);
+  await videoMoves(asha.locator("#mine"));
+});
