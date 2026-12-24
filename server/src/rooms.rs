@@ -40,3 +40,18 @@ pub enum How {
     /// I was inside, but lost my connection.
     Back,
 }
+
+/// What a person sends at the moment.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Sending {
+    pub muted: bool,
+    pub picture: Picture,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Picture {
+    Camera,
+    Screen,
+    Off,
+}
