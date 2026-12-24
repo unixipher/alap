@@ -193,3 +193,97 @@ $("view-all").querySelector("button").onclick = () => {
 
 // "Asha", "Asha and Ravi", "Asha, Ravi and Mina"
 const list = (names) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
+
+// ---------- going into a call ----------
+
+async function enter(id, how) {
+  say("");
+  const mine = await openCall(how === "join" ? $("join-title").textContent.replace(/^Join (.*)\?$/, "$1") : null);
+  for (let tries = 1; ; tries++) {
+    try {
+      const opened = await rooms.enterRoom(id, me.name, how, mine, {
+        wait: () => setState("asking"),
+        entered: () => entered(id),
+        knocks: drawKnocks,
+        answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
+        people: drawPeople,
+        layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
+        out(reason) {
+          leave();
+          goHome();
+          say(reason);
+        },
+      });
+      if (mine.over) return opened.close();
+      room = opened;
+      return;
+    } catch (error) {
+      if (mine.over) return;
+      // Someone else may be using this code, so try another one.
+      if (error.refused && how === "new" && tries < 5) {
+        id = generateRandomString();
+        continue;
+      }
+      leave();
+      openFirstPage();
+      throw error;
+    }
+  }
+}
+
+function entered(id) {
+  sessionStorage.room = id;
+  history.replaceState(null, "", `/${id}${location.search}`);
+  $("link").textContent = `${location.host}/${id}`;
+  if ($("call").dataset.state !== "talking") wait("Waiting for someone to join");
+}
+
+function wait(text) {
+  setState("waiting");
+  $("status").textContent = text;
+  showLink(true);
+}
+
+function showLink(yes) {
+  $("link-bar").hidden = !yes;
+  $("open-link").hidden = yes;
+}
+$("open-link").onclick = () => showLink(true);
+$("close-link").onclick = () => showLink(false);
+
+const link = () => location.origin + location.pathname;
+
+whenPressed($("start"), () => enter(generateRandomString(), "new"), explain);
+whenPressed($("enter"), () => {
+  const id = roomInLink();
+  // Asking may take long, and the other buttons should work meanwhile.
+  enter(id, sessionStorage.room === id ? "back" : "join").catch(explain);
+}, explain);
+
+whenPressed($("copy"), async () => {
+  await navigator.clipboard.writeText(link());
+  icon($("copy"), "check", "Copied");
+  $("link").textContent = "Link copied";
+  setTimeout(() => {
+    icon($("copy"), "copy", "Copy the link");
+    $("link").textContent = link().replace(/^https?:\/\//, "");
+  }, 2000);
+});
+$("send").hidden = !navigator.share;
+whenPressed($("send"), () => navigator.share({ title: "alap", text: "Join my video call", url: link() }));
+
+// People who want to join
+function drawKnocks(people) {
+  $("knocks").replaceChildren(...people.map(({ id, name }) => {
+    const knock = $("knock").content.cloneNode(true).firstElementChild;
+    paint(knock.querySelector(".avatar"), name);
+    knock.querySelector("strong").textContent = name;
+    const [no, yes] = knock.querySelectorAll("button");
+    no.setAttribute("aria-label", `Decline ${name}`);
+    yes.setAttribute("aria-label", `Allow ${name}`);
+    no.onclick = () => room?.send({ type: "allow", id, yes: false });
+    yes.onclick = () => room?.send({ type: "allow", id, yes: true });
+    return knock;
+  }));
+  document.title = people.length ? `${people[0].name} wants to join` : "alap";
+}
