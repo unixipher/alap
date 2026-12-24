@@ -225,3 +225,34 @@ export class Call {
       }
     }
   }
+
+  // ---------- what you send ----------
+
+  get picture() { return this.screen ?? this.camera; }
+  get muted() { return !this.sound.enabled; }
+  set muted(yes) {
+    this.sound.enabled = !yes;
+    this.on.changed();
+  }
+  get state() {
+    return { muted: this.muted, picture: this.screen ? "screen" : this.camera ? "camera" : "off" };
+  }
+
+  async showPicture() {
+    if (this.peer) await this.fit();
+    this.on.changed();
+  }
+
+  // Really turns the camera off, so its light goes out and its memory is freed.
+  async setCamera(on) {
+    if (on) {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: CAMERA });
+      const [camera] = stream.getVideoTracks();
+      if (this.over) return camera.stop();
+      this.camera = camera;
+    } else {
+      this.camera?.stop();
+      this.camera = null;
+    }
+    await this.showPicture();
+  }
