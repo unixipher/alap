@@ -183,3 +183,9 @@ header {
 .person.off .badge svg { width: 1rem; height: 1rem; }
 .person.main.off .badge { --at: 3rem; width: 2.75rem; height: 2.75rem; }
 .person.main.off .badge svg { width: 1.4rem; height: 1.4rem; }
+
+/* With two or three people, you are a small picture at the top right. */
+[data-others="1"] #you,
+[data-view="grid"][data-others="2"] #you { grid-area: 1 / 1 / 2 / -1; z-index: 1; place-self: start end; margin: 1.25rem; width: clamp(7.5rem, 20vw, 17rem); aspect-ratio: 16 / 10; }
+[data-view="one"] #you.screen,
+[data-view="grid"][data-others="2"] #you.screen { aspect-ratio: var(--shape, 1.78); border-radius: 1rem; }
