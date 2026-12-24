@@ -60,3 +60,47 @@ const RETRY: Duration = Duration::from_secs(4);
 const MAX_RETRY: Duration = Duration::from_secs(30);
 /// Loudness goes from 0 to 127. Below this it is not speech.
 const SPEECH: f32 = 72.0;
+
+pub enum Command {
+    Enter { room: String, entry: Entry },
+    State { connection: u64, state: Sending },
+    Leave { connection: u64 },
+}
+
+/// Starts passing media. `address` is where browsers can reach the socket.
+pub fn start(socket: UdpSocket, address: SocketAddr) -> UnboundedSender<Command> {
+    let (send, commands) = unbounded_channel();
+    tokio::spawn(run(Media { socket, address, members: HashMap::new(), rooms: HashMap::new() }, commands));
+    send
+}
+
+async fn run(mut media: Media, mut commands: UnboundedReceiver<Command>) {
+    let mut packet = [0; 2000];
+    let mut settle = interval(SETTLE_EVERY);
+    settle.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        media.drive_all();
+        let wake = media.members.values().map(|member| member.wake).min();
+        let wake = wake.unwrap_or(Instant::now() + Duration::from_secs(1));
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(command) => media.command(command),
+                None => return,
+            },
+            _ = settle.tick() => {
+                let rooms: Vec<_> = media.rooms.keys().cloned().collect();
+                rooms.iter().for_each(|room| media.settle(room));
+            }
+            received = media.socket.recv_from(&mut packet) => {
+                let mut received = received;
+                // Take what is already there, before other work.
+                for _ in 0..64 {
+                    let Ok((length, from)) = received else { break };
+                    media.receive(&packet[..length], from);
+                    received = media.socket.try_recv_from(&mut packet);
+                }
+            }
+            _ = tokio::time::sleep_until(wake.into()) => {}
+        }
+    }
+}
