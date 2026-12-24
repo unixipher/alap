@@ -317,3 +317,14 @@ impl Media {
         self.drive(id);
         self.settle(&room);
     }
+
+    fn leave(&mut self, id: u64) {
+        let Some(member) = self.members.remove(&id) else { return };
+        let Some(room) = self.rooms.get_mut(&member.room) else { return };
+        room.members.retain(|other| *other != id);
+        if room.members.is_empty() {
+            self.rooms.remove(&member.room);
+        } else {
+            self.settle(&member.room);
+        }
+    }
