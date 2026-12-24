@@ -95,3 +95,26 @@ pub struct Other {
     #[serde(flatten)]
     pub state: Sending,
 }
+
+/// One connected browser page.
+#[derive(Clone)]
+pub struct Person {
+    pub connection: u64,
+    pub user: String,
+    pub name: String,
+    pub line: UnboundedSender<Tell>,
+}
+
+impl Person {
+    pub fn tell(&self, tell: Tell) {
+        let _ = self.line.send(tell); // it fails only when they are already gone
+    }
+}
+
+/// Someone with everything that is needed to put them in the call.
+#[derive(Clone)]
+pub struct Entry {
+    pub person: Person,
+    pub offer: String,
+    pub state: Sending,
+}
