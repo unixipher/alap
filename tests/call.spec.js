@@ -160,3 +160,148 @@ test("a shared screen becomes the big picture for everyone", async ({ context })
   await expect.poll(() => shape(asha)).toBe("1.78");
   await videoMoves(main(asha));
 });
+
+test("declined, early, and gone", async ({ context }) => {
+  const early = await open(context, "Mina Roy", "/AbX4");
+  await expect(heading(early, "Nobody is here yet")).toBeVisible();
+  await expect(button(early, "Join the call")).toBeDisabled();
+
+  const [asha, link] = await start(context);
+  const ravi = await open(context, "Ravi Das", link);
+  await expect(heading(ravi, "Join Asha Sen?")).toBeVisible();
+  await button(ravi, "Join the call").click();
+  await button(asha, "Decline Ravi Das").click();
+  await expect(ravi.getByRole("alert")).toHaveText("They did not let you in.");
+  await expect(asha.locator(".knock")).toHaveCount(0);
+
+  // Someone who stops asking disappears
+  await button(ravi, "Join the call").click();
+  await expect(button(asha, "Allow Ravi Das")).toBeVisible();
+  await button(ravi, "End call").click();
+  await expect(asha.locator(".knock")).toHaveCount(0);
+});
+
+test("loading the page again", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  await asha.reload();
+  await expect(heading(asha, "Continue your call?")).toBeVisible();
+  await expect(ravi.getByText("Asha Sen left. Your link still works.")).toBeVisible();
+  await button(asha, "Join the call").click();
+  await Promise.all([videoMoves(main(asha)), videoMoves(main(ravi))]);
+});
+
+test("the call comes back when the line to the server breaks", async ({ context }) => {
+  const lines = [];
+  await context.routeWebSocket("**/ws", (page) => {
+    const server = page.connectToServer();
+    lines.push(() => { page.close(); server.close(); });
+  });
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  lines.splice(0).forEach((cut) => cut());
+  await expect.poll(() => lines.length).toBeGreaterThan(1);
+  await Promise.all([videoMoves(main(asha)), videoMoves(main(ravi))]);
+});
+
+test("someone without a camera can still see the others", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await open(context, "Ravi Das", link);
+  await ravi.evaluate(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (want) => {
+      if (want.video) throw new DOMException("No camera", "NotFoundError");
+      return real(want);
+    };
+  });
+  await button(ravi, "Join the call").click();
+  await button(asha, "Allow Ravi Das").click();
+  await videoMoves(main(ravi));
+  await expect(asha.locator(".person.main.off .avatar")).toHaveText("RD");
+});
+
+test("a guest logs in first, and every button is a circle", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const guest = await context.newPage();
+  await guest.goto(link);
+  await expect(guest.getByText("You are invited to a video call. Log in to join.")).toBeVisible();
+  await button(guest, "Continue with Google").click();
+  await button(guest, "Join the call").click();
+  await expect(button(asha, "Allow Ravi Das")).toBeVisible();
+  const sizes = await asha.locator("button").evaluateAll((all) => all.map((b) => {
+    const { width, height, borderRadius } = getComputedStyle(b);
+    return { width, height, borderRadius };
+  }));
+  expect(sizes.length).toBeGreaterThan(10);
+  for (const { width, height, borderRadius } of sizes) {
+    expect(borderRadius).toBe("50%");
+    expect(width).toBe(height);
+  }
+});
+
+test("the app works even when Google Fonts does not answer", async ({ context }) => {
+  await context.route("https://fonts.googleapis.com/**", () => {}); // never replies
+  const page = await context.newPage();
+  await page.goto("/?as=Asha Sen", { waitUntil: "commit" });
+  await expect(button(page, "Start a call")).toBeVisible();
+});
+
+test("a new code is used when the first one is taken", async ({ context }) => {
+  const [, link] = await start(context);
+  const ravi = await open(context, "Ravi Das");
+  // The first random code is the one Asha already has.
+  await ravi.evaluate((code) => {
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const real = crypto.getRandomValues.bind(crypto);
+    let first = true;
+    crypto.getRandomValues = (bytes) => {
+      if (!first || bytes.length !== 4) return real(bytes);
+      first = false;
+      return bytes.map((_, i) => chars.indexOf(code[i]));
+    };
+  }, link.slice(1));
+  await button(ravi, "Start a call").click();
+  await expect(ravi.getByText("Waiting for someone to join")).toBeVisible();
+  expect(new URL(ravi.url()).pathname).not.toBe(link);
+});
+
+test("recent calls, and going to a call by its ID", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await open(context, "Ravi Das");
+  await expect(ravi.getByText("Recent Calls")).toBeHidden();
+  await ravi.getByLabel("Call ID").fill("no");
+  await button(ravi, "Go to this call").click();
+  await expect(ravi.getByRole("alert")).toContainText("A call ID has 4 letters or numbers");
+  await ravi.getByLabel("Call ID").fill(link.slice(1));
+  await button(ravi, "Go to this call").click();
+  await expect(heading(ravi, "Join Asha Sen?")).toBeVisible();
+  await button(ravi, "Join the call").click();
+  await button(asha, "Allow Ravi Das").click();
+  await videoMoves(main(ravi));
+
+  // The link bar closes by itself, and can be opened again
+  await expect(button(asha, "Copy the link")).toBeHidden();
+  await button(asha, "Show the link").click();
+  await expect(button(asha, "Copy the link")).toBeVisible();
+  await button(asha, "Close").click();
+  await expect(button(asha, "Copy the link")).toBeHidden();
+
+  await button(ravi, "End call").click();
+  await expect(ravi.getByText("Recent Calls")).toBeVisible();
+  await expect(ravi.locator("#calls li")).toHaveCount(1);
+  await ravi.getByRole("button", { name: /^Join again/ }).click();
+  await videoMoves(main(ravi));
+});
+
+test("a full call", async ({ context }) => {
+  await context.routeWebSocket("**/ws", (page) => page.onMessage((message) => {
+    if (JSON.parse(message).type === "watch") {
+      page.send(JSON.stringify({ type: "inside", names: [..."ABCDEFGH"] }));
+    } else {
+      page.send(JSON.stringify({ type: "ready" }));
+    }
+  }));
+  const page = await open(context, "Ravi Das", "/AbX4");
+  await expect(page.getByText("This call is full.")).toBeVisible();
+  await expect(button(page, "Join the call")).toBeDisabled();
+});
