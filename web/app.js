@@ -74,3 +74,33 @@ function explain(error) {
   console.error(error);
   say(error.constructor === Error ? error.message : "Something went wrong. Please try again.");
 }
+
+// ---------- account ----------
+
+function toggleAccount(open) {
+  $("account").hidden = !open;
+  $("me").setAttribute("aria-expanded", open);
+}
+$("me").onclick = () => toggleAccount($("account").hidden);
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#account, #me")) toggleAccount(false);
+});
+document.addEventListener("keydown", (e) => e.key === "Escape" && toggleAccount(false));
+
+whenPressed($("google"), () => { say(""); return account.login(); }, explain);
+whenPressed($("logout"), () => {
+  localStorage.removeItem("recent");
+  return account.logout();
+});
+
+// ---------- links ----------
+
+const roomInLink = () => location.pathname.match(/^\/([A-Za-z0-9]{4})$/)?.[1] ?? null;
+const forgetLink = () => history.replaceState(null, "", "/" + location.search);
+
+function generateRandomString(length = 4) {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+
+  return Array.from(bytes, b => chars[b % chars.length]).join("");
+}
