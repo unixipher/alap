@@ -1,0 +1,33 @@
+:root {
+  --canvas: #edf1f2;
+  --white: #ffffff;
+  --soft: #f0f3f4;
+  --text: #1f2629;
+  --quiet: #5d686d;
+  --orange: #f05a00;
+  --orange-text: #c94a00;
+  --red: #dc4349;
+  --green: #15a34a;
+  --gap: clamp(0.6rem, 2vw, 1.25rem);
+  --round: clamp(1.75rem, 4vw, 3rem);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+
+body {
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--text);
+  font: 400 1rem/1.45 "DM Sans", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1 { font-weight: 500; font-size: clamp(2.3rem, 6vw, 4rem); line-height: 1.08; letter-spacing: -0.035em; text-wrap: balance; overflow-wrap: anywhere; }
+h1 em { font-style: normal; color: var(--orange-text); }
+h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
+.lead { max-width: 30rem; font-size: 1.1rem; color: var(--quiet); text-wrap: balance; }
+.quiet, .caption { font-size: 0.95rem; color: var(--quiet); }
+.message { max-width: 30rem; font-weight: 500; color: var(--orange-text); }
+.message:empty { display: none; }
