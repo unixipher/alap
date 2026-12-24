@@ -118,3 +118,24 @@ pub struct Entry {
     pub offer: String,
     pub state: Sending,
 }
+
+#[derive(Default)]
+struct Room {
+    owner: String, // the user who made the link
+    allowed: HashSet<String>, // users who may come back without asking
+    inside: Vec<Person>,
+    knocking: Vec<Entry>,
+    waiting: Vec<Person>,
+    empty_since: Option<Instant>,
+}
+
+impl Room {
+    fn names(&self) -> Tell {
+        Tell::Inside { names: self.inside.iter().map(|person| person.name.clone()).collect() }
+    }
+
+    fn tell_waiting(&self) {
+        for person in &self.waiting {
+            person.tell(self.names());
+        }
+    }
