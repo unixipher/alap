@@ -256,3 +256,64 @@ fn differ(old: &[(&str, u64)], new: &[(&str, u64)]) -> bool {
 fn nearest_live(layer: usize, live: [bool; 3]) -> Option<usize> {
     (0..=layer).rev().chain(layer + 1..3).find(|&layer| live[layer])
 }
+
+impl Media {
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::Enter { room, entry } => self.enter(room, entry),
+            Command::State { connection, state } => {
+                let Some(member) = self.members.get_mut(&connection) else { return };
+                member.state = state;
+                let room = member.room.clone();
+                self.settle(&room);
+            }
+            Command::Leave { connection } => self.leave(connection),
+        }
+    }
+
+    fn enter(&mut self, room: String, Entry { person, offer, state }: Entry) {
+        let now = Instant::now();
+        let mut config = Rtc::builder()
+            .set_ice_lite(true)
+            .clear_codecs()
+            .enable_opus(true, false)
+            .enable_bwe(Some(Bitrate::mbps(3)));
+        // The browser takes the first one. The graphics chip makes H.264, which saves much memory, but
+        // only when the level (0x34 is 5.2) allows our size and speed.
+        config.codec_config().add_h264(108.into(), Some(109.into()), true, 0x42e034);
+        config.codec_config().enable_vp8(true);
+        let mut rtc = config.build(now);
+        let candidate = Candidate::host(self.address, "udp").expect("a usable media address");
+        rtc.add_local_candidate(candidate);
+        let answer = match SdpOffer::from_sdp_string(&offer).map(|offer| rtc.sdp_api().accept_offer(offer)) {
+            Ok(Ok(answer)) => answer.to_sdp_string(),
+            Ok(Err(error)) => return eprintln!("Cannot answer a browser: {error}"),
+            Err(error) => return eprintln!("Cannot read what a browser offers: {error}"),
+        };
+        person.tell(Tell::Answer { sdp: answer });
+
+        let id = person.connection;
+        self.rooms.entry(room.clone()).or_default().members.push(id);
+        let member = Member {
+            person,
+            room: room.clone(),
+            state,
+            rtc,
+            wake: now,
+            sound_in: None,
+            video_in: [None; 2],
+            layers: Default::default(),
+            layers_told: None,
+            loudness: 0.0,
+            slots: vec![],
+            main: None,
+            can_receive: 3e6,
+            paused: None,
+            retry: RETRY,
+            wish: (0.0, 0.0),
+            people_told: None,
+        };
+        self.members.insert(id, member);
+        self.drive(id);
+        self.settle(&room);
+    }
