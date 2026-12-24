@@ -48,3 +48,7 @@ It must pass on WebSockets and keep the `Host` header.
 `cargo test --manifest-path server/Cargo.toml` tests the server.
 `tests/call.spec.js` tests real calls between browser pages with Playwright. It needs the server on port 5174,
 built with `--features test-login`. Never use that feature on a real server, because it accepts any login.
+
+## License
+
+MIT, see `LICENSE`. The parts made by others in `web/blur/`, `web/captions/` and `web/noise/` keep their own licenses, which are named there.
