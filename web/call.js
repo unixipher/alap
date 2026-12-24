@@ -31,3 +31,28 @@ const settingsOf = ({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate }) =>
 
 // The biggest size for this speed. It does not go down too easily.
 const sizeFor = (rate, now) => [2, 1, 0].find((n) => rate >= SIZES[n].needs * (now >= n ? 0.75 : 1));
+
+// Asks for the camera and microphone. Without a camera, the call uses sound only.
+export async function openCamera() {
+  if (!navigator.mediaDevices) throw new Error("Video calls need a secure (https) address.");
+  try {
+    return await navigator.mediaDevices.getUserMedia({ video: CAMERA, audio: SOUND });
+  } catch {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: SOUND });
+    } catch {
+      throw new Error("Allow the camera and microphone in your browser, then try again.");
+    }
+  }
+}
+
+export class Call {
+  // `on` has: track(slot, track), connected(), lost(), changed()
+  constructor(stream, on) {
+    this.on = on;
+    this.over = false;
+    this.sound = stream.getAudioTracks()[0];
+    this.camera = stream.getVideoTracks()[0] ?? null;
+    this.screen = null;
+    this.peer = null;
+  }
