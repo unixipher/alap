@@ -189,3 +189,8 @@ header {
 [data-view="grid"][data-others="2"] #you { grid-area: 1 / 1 / 2 / -1; z-index: 1; place-self: start end; margin: 1.25rem; width: clamp(7.5rem, 20vw, 17rem); aspect-ratio: 16 / 10; }
 [data-view="one"] #you.screen,
 [data-view="grid"][data-others="2"] #you.screen { aspect-ratio: var(--shape, 1.78); border-radius: 1rem; }
+
+/* Someone shares their screen: it is big, with a row of small pictures below. */
+#call[data-view="strip"] { grid-template: minmax(0, 1fr) var(--row) / minmax(0, 1fr) repeat(var(--columns), auto) minmax(0, 1fr); }
+[data-view="strip"] .person:not(.main) { height: var(--row); width: min(var(--row) * 1.6, (100vw - (var(--columns) + 3) * var(--gap)) / var(--columns)); }
+[data-view="strip"] .person:not(.main) .badge { inset: 0 0 1.4rem; width: 2.1rem; height: 2.1rem; }
