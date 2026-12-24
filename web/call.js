@@ -171,3 +171,57 @@ export class Call {
     this.trust(size + 1);
     return this.size;
   }
+
+  async fitVideo(rate) {
+    const wanted = new Map(this.wanted);
+    const top = SIZES.findLastIndex(({ rid }) => wanted.has(rid));
+    if (top > this.top) this.trust(2);
+    this.top = top;
+    this.size = this.sizeNow(rate);
+    const full = [];
+    const small = [];
+    if (wanted.size === 1 && wanted.has("f")) {
+      // Everyone gets the same video, so we can resize it.
+      const limit = wanted.get("f");
+      this.received = sizeFor(limit, this.received);
+      const size = SIZES[Math.min(this.size, this.received)];
+      full.push({ ...size, maxBitrate: Math.min(limit, size.most) });
+    } else {
+      // Sizes that are too big for your internet become the biggest one that fits.
+      SIZES.forEach((size, n) => {
+        if (n > this.size) return;
+        const bigger = n === this.size && SIZES.slice(n + 1).some(({ rid }) => wanted.has(rid));
+        if (!bigger && !wanted.has(size.rid)) return;
+        const maxBitrate = bigger ? size.most : Math.min(wanted.get(size.rid), size.maxBitrate);
+        (n === 2 ? full : small).push({ ...size, maxBitrate });
+      });
+    }
+    await this.make(this.full, full);
+    await this.make(this.small, small);
+  }
+
+  // Makes these sizes. A line without any gets no picture, which frees its memory.
+  async make(line, sizes) {
+    const { sender } = line;
+    const picture = sizes.length ? this.picture : null;
+    if (sender.track !== picture) await sender.replaceTrack(picture);
+    const sent = JSON.stringify(sizes);
+    if (sent === line.sent) return;
+    // Keep the size and speed, and make the picture softer. The second choice is for browsers that do not know the first.
+    for (const degradationPreference of ["maintain-framerate-and-resolution", "maintain-framerate"]) {
+      const settings = { ...sender.getParameters(), degradationPreference };
+      settings.encodings.forEach((encoding, n) => {
+        const size = line === this.full ? sizes[0] : sizes.find(({ rid }) => rid === (encoding.rid ?? SIZES[n].rid));
+        encoding.active = Boolean(size);
+        if (!size) return;
+        for (const key of ["scaleResolutionDownBy", "maxBitrate", "maxFramerate"]) encoding[key] = size[key];
+      });
+      try {
+        await sender.setParameters(settings);
+        line.sent = sent;
+        return;
+      } catch (error) {
+        console.warn(error);
+      }
+    }
+  }
