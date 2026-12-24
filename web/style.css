@@ -125,3 +125,22 @@ header {
 }
 #account .big { margin-bottom: 0.5rem; }
 #account .circle { margin-top: 1rem; }
+
+.pill { display: flex; align-items: center; border-radius: 99rem; background: var(--white); }
+.who { flex: 1; min-width: 0; padding: 0 0.6rem; line-height: 1.25; }
+.who * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who strong { font-weight: 500; }
+
+#by-id { width: min(100%, 17rem); margin-top: 0.6rem; padding: 0.3rem 0.3rem 0.3rem 1.4rem; background: var(--soft); }
+#by-id:focus-within { box-shadow: 0 0 0 2px var(--orange); }
+#by-id input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+#by-id input::placeholder { color: var(--quiet); }
+#by-id .circle { background: var(--white); }
+
+#recent { width: min(100%, 34rem); margin-top: 0.4rem; padding: 0.9rem 1.2rem; border: 1px solid #e3e8ea; border-radius: 1.75rem; text-align: left; }
+.row { display: flex; align-items: center; justify-content: space-between; min-height: 1.9rem; }
+.link { display: flex; align-items: center; gap: 0.6rem; flex: none; color: var(--orange-text); font-weight: 500; cursor: pointer; }
+#calls { margin: 0; padding: 0; list-style: none; }
+#calls li { display: flex; align-items: center; margin-top: 0.6rem; }
+#calls .circle { --size: 2.9rem; }
+#calls span.circle { cursor: auto; filter: none; }
