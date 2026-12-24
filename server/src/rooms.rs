@@ -55,3 +55,43 @@ pub enum Picture {
     Screen,
     Off,
 }
+
+/// What the server says.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Tell {
+    Ready,
+    Inside { names: Vec<String> },
+    /// You are inside.
+    Entered,
+    /// Someone has to let you in first.
+    Wait,
+    Declined,
+    /// These people want to join.
+    Knocks { people: Vec<Knock> },
+    Taken,
+    Full,
+    Gone,
+    Busy,
+    Answer { sdp: String },
+    /// Everyone else in the call, and who is on the big picture.
+    People { people: Vec<Other>, main: Option<usize> },
+    /// Which sizes of your video somebody watches.
+    Layers { on: Vec<(&'static str, u64)> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Knock {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Other {
+    pub slot: usize,
+    pub name: String,
+    /// The internet of the viewer is too slow for this video now.
+    pub paused: bool,
+    #[serde(flatten)]
+    pub state: Sending,
+}
