@@ -43,3 +43,11 @@ function line(name, first, hear) {
     close() { closed = true; socket?.close(); },
   };
 }
+
+// Calls `next` with the names of the people inside.
+export function watchRoom(room, name, next) {
+  return line(name, () => ({ type: "watch", room }), {
+    inside: (message) => next(message.names),
+    busy: () => next([], "Too many tries. Please wait a minute."),
+  }).close;
+}
