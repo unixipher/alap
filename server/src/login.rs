@@ -47,3 +47,23 @@ impl Login {
         }
         DecodingKey::from_jwk(keys.0.find(id)?).ok()
     }
+
+    /// Returns the id of the user, or None when the token is not good.
+    pub async fn check(&self, token: &str, origin: &str) -> Option<String> {
+        let key = self.key(&decode_header(token).ok()?.kid?).await?;
+        self.read(token, &key, origin)
+    }
+
+    fn read(&self, token: &str, key: &DecodingKey, origin: &str) -> Option<String> {
+        let mut rules = Validation::new(Algorithm::RS256);
+        rules.set_issuer(&[&self.issuer]);
+        rules.set_required_spec_claims(&["exp", "iss", "sub"]);
+        rules.validate_nbf = true;
+        rules.validate_aud = false;
+        rules.leeway = 10;
+        let claims = decode::<Claims>(token, key, &rules).ok()?.claims;
+        // The token must be made for this website, and the login must be finished.
+        let ours = claims.azp.is_none_or(|azp| azp == origin);
+        (ours && claims.sts.as_deref() != Some("pending")).then_some(claims.sub)
+    }
+}
