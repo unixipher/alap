@@ -17,3 +17,26 @@ const MAX_SDP: usize = 100_000;
 const MAX_TRIES: u32 = 30;
 /// How long a code stays with its people after all of them have lost their connection.
 const KEEP_ROOM: Duration = Duration::from_secs(120);
+
+/// What a browser can say.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Ask {
+    /// Tell me who is inside.
+    Watch { room: String },
+    Enter { room: String, how: How, offer: String, state: Sending },
+    State { state: Sending },
+    /// Let someone in, or not.
+    Allow { id: u64, yes: bool },
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum How {
+    /// Start a call with a new code.
+    New,
+    /// Join the people who are inside.
+    Join,
+    /// I was inside, but lost my connection.
+    Back,
+}
