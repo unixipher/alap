@@ -76,7 +76,11 @@ async fn main() {
     let router = Router::new()
         .route("/ws", get(connect))
         .route("/settings.json", get(settings))
-        .fallback_service(ServeDir::new(web).fallback(get(move |uri: Uri| link(uri, index))))
+        .fallback_service(
+            ServeDir::new(web)
+                .append_index_html_on_directories(false)
+                .fallback(get(move |uri: Uri, headers: HeaderMap| page(uri, headers, index))),
+        )
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")))
         .with_state(app);
 
@@ -115,15 +119,27 @@ async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
 }
 
 /// Links such as /AbX4 show the same page as the home page.
-async fn link(uri: Uri, index: String) -> Response {
+async fn page(uri: Uri, headers: HeaderMap, index: String) -> Response {
     let path = uri.path().trim_start_matches('/');
-    if !is_code(path) && path != "sso-callback" {
+    if !is_code(path) && !["", "sso-callback"].contains(&path) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let host = headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
     match tokio::fs::read_to_string(index).await {
-        Ok(page) => Html(page).into_response(),
+        Ok(page) => Html(fill_in(&page, is_code(path), host)).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// Fills in what other apps show when someone shares a link. They need the full address of the picture.
+fn fill_in(page: &str, is_call: bool, host: &str) -> String {
+    // The browser chooses the host, so it may not bring any HTML with it.
+    let is_safe = host.chars().all(|c| c.is_ascii_alphanumeric() || ".:-".contains(c));
+    let host = if is_safe { host } else { "" };
+    let is_local = host.starts_with("localhost") || host.starts_with("127.");
+    let site = format!("{}://{host}", if is_local { "http" } else { "https" });
+    let title = if is_call { "Join my video call" } else { "alap: simple video calls" };
+    page.replace("{title}", title).replace("{site}", &site)
 }
 
 async fn connect(State(app): State<Arc<App>>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
@@ -210,5 +226,18 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_links_show_the_logo() {
+        let page = "{title} {site}/preview.png";
+        assert_eq!(fill_in(page, true, "ourdomain.com"), "Join my video call https://ourdomain.com/preview.png");
+        assert_eq!(fill_in(page, false, "localhost:5173"), "alap: simple video calls http://localhost:5173/preview.png");
+        assert!(!fill_in(page, true, "\"><script>").contains('<'));
     }
 }
