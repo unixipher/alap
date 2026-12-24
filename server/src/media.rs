@@ -245,3 +245,14 @@ fn share(mut left: f64, now: &[Option<usize>], equal: bool) -> Vec<Option<(usize
     }
     rates
 }
+
+/// Small changes of the bitrate are not worth telling.
+fn differ(old: &[(&str, u64)], new: &[(&str, u64)]) -> bool {
+    let is_near = |a: u64, b: u64| a.abs_diff(b) * 6 <= a.max(b);
+    old.len() != new.len() || old.iter().zip(new).any(|(a, b)| a.0 != b.0 || !is_near(a.1, b.1))
+}
+
+/// The layer itself when it is there, else the next smaller, else a bigger one.
+fn nearest_live(layer: usize, live: [bool; 3]) -> Option<usize> {
+    (0..=layer).rev().chain(layer + 1..3).find(|&layer| live[layer])
+}
