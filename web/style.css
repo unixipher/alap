@@ -31,3 +31,47 @@ h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
 .quiet, .caption { font-size: 0.95rem; color: var(--quiet); }
 .message { max-width: 30rem; font-weight: 500; color: var(--orange-text); }
 .message:empty { display: none; }
+
+/* ---------- buttons: always a circle ---------- */
+
+.circle {
+  --size: 3.25rem;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 0.15s, filter 0.15s;
+}
+.circle:hover { filter: brightness(0.95); }
+.circle:active { transform: scale(0.94); }
+.circle:disabled { opacity: 0.45; pointer-events: none; }
+.circle:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+.circle svg, .badge svg { width: 44%; height: 44%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.circle[aria-pressed="true"] { background: var(--text); color: #fff; }
+.tiny { --size: 1.9rem; }
+.small { --size: 2.75rem; }
+.tint { background: #fdeee5; color: var(--orange-text); }
+.huge { --size: 5.5rem; margin-top: 1.6rem; }
+.main { background: var(--orange); color: #fff; }
+.go { background: var(--green); color: #fff; }
+.stop { background: var(--red); color: #fff; }
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  background: hsl(var(--hue, 20) 62% 45%);
+  color: #fff;
+  font: 500 1.05rem "DM Sans", system-ui, sans-serif;
+}
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.big { width: 5rem; height: 5rem; font-size: 2rem; }
