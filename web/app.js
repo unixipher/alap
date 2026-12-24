@@ -104,3 +104,92 @@ function generateRandomString(length = 4) {
 
   return Array.from(bytes, b => chars[b % chars.length]).join("");
 }
+
+function openFirstPage() {
+  stopWatching?.();
+  stopWatching = null;
+  const id = roomInLink();
+  if (!id) return goHome();
+  // This tab made the link, and the page was loaded again.
+  const mine = sessionStorage.room === id;
+  $("join-title").textContent = mine ? "Continue your call?" : "Video call";
+  $("join-text").textContent = mine ? "Your link still works." : "One moment...";
+  $("enter").disabled = !mine;
+  show("join");
+  if (mine) return;
+  stopWatching = rooms.watchRoom(id, me.name, (names, problem) => {
+    if (call) return;
+    const full = names.length > SLOTS;
+    $("enter").disabled = busy || !names.length || full;
+    $("join-title").textContent = names.length ? `Join ${list(names)}?` : "Nobody is here yet";
+    $("join-text").textContent = problem
+      ?? (full ? "This call is full."
+        : names.length ? "They will let you in."
+        : "Keep this page open. You can join when they start the call.");
+  });
+}
+
+function goHome() {
+  forgetLink();
+  drawRecent();
+  show("home");
+}
+
+addEventListener("popstate", () => me && !call && openFirstPage());
+
+// A call ID is the last part of a link. The whole link works too.
+$("by-id").onsubmit = (event) => {
+  event.preventDefault();
+  const id = $("call-id").value.trim().match(/(?:^|\/)([A-Za-z0-9]{4})\/?$/)?.[1];
+  if (!id) return say("A call ID has 4 letters or numbers, such as AbX4.");
+  say("");
+  $("call-id").value = "";
+  history.pushState(null, "", `/${id}${location.search}`);
+  openFirstPage();
+};
+
+// ---------- recent calls ----------
+//
+// They are saved only in this browser: [{ id, names, at }]
+
+const FEW = 3;
+let allCalls = false;
+
+function recentCalls() {
+  try {
+    return JSON.parse(localStorage.recent) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function remember(id, names) {
+  const old = recentCalls().find((past) => past.id === id && Date.now() - past.at < 12 * 3600_000);
+  const everyone = [...new Set([...(old?.names ?? []), ...names])];
+  const others = recentCalls().filter((past) => past !== old && past.id !== id);
+  localStorage.recent = JSON.stringify([{ id, names: everyone, at: old?.at ?? Date.now() }, ...others].slice(0, 20));
+}
+
+function drawRecent() {
+  const calls = recentCalls();
+  $("recent").hidden = !calls.length;
+  $("view-all").hidden = allCalls || calls.length <= FEW;
+  $("calls").replaceChildren(...calls.slice(0, allCalls ? undefined : FEW).map(({ id, names, at }) => {
+    const row = $("past-call").content.cloneNode(true).firstElementChild;
+    row.querySelector("strong").textContent = list(names);
+    const day = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    row.querySelector(".quiet").textContent = `${day} • ${time}`;
+    const button = row.querySelector("button");
+    button.setAttribute("aria-label", `Join again: ${list(names)}`);
+    whenPressed(button, () => enter(id, "back"), explain);
+    return row;
+  }));
+}
+$("view-all").querySelector("button").onclick = () => {
+  allCalls = true;
+  drawRecent();
+};
+
+// "Asha", "Asha and Ravi", "Asha, Ravi and Mina"
+const list = (names) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
