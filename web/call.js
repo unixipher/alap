@@ -1,6 +1,8 @@
 // Your camera, microphone and screen, and the connection that carries them to our server.
 // You send your video once. The server passes it on, and sends you the video of the others.
 
+import { takeNoiseOut, wantsQuiet } from "./sound.js";
+
 export const SLOTS = 7; // the most other people in a call
 
 const CONNECT_LIMIT = 12_000;
@@ -16,7 +18,8 @@ const TRY = 4_000;
 const PATIENCE = 5_000;
 
 const CAMERA = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 }, facingMode: "user" };
-const SOUND = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+// Our noise filter and the one of the browser would spoil each other.
+const soundFor = (quiet) => ({ echoCancellation: true, noiseSuppression: !quiet, autoGainControl: true });
 const SCREEN = { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } };
 
 // Your video goes out once, in full size. Only when there are more people, the smaller sizes are made too.
@@ -35,11 +38,12 @@ const sizeFor = (rate, now) => [2, 1, 0].find((n) => rate >= SIZES[n].needs * (n
 // Asks for the camera and microphone. Without a camera, the call uses sound only.
 export async function openCamera() {
   if (!navigator.mediaDevices) throw new Error("Video calls need a secure (https) address.");
+  const audio = soundFor(wantsQuiet());
   try {
-    return await navigator.mediaDevices.getUserMedia({ video: CAMERA, audio: SOUND });
+    return await navigator.mediaDevices.getUserMedia({ video: CAMERA, audio });
   } catch {
     try {
-      return await navigator.mediaDevices.getUserMedia({ audio: SOUND });
+      return await navigator.mediaDevices.getUserMedia({ audio });
     } catch {
       throw new Error("Allow the camera and microphone in your browser, then try again.");
     }
@@ -51,7 +55,9 @@ export class Call {
   constructor(stream, on) {
     this.on = on;
     this.over = false;
-    this.sound = stream.getAudioTracks()[0];
+    this.microphone = stream.getAudioTracks()[0];
+    this.filter = null; // takes the noise out
+    this.sound = this.microphone; // what the others hear
     this.camera = stream.getVideoTracks()[0] ?? null;
     this.screen = null;
     this.peer = null;
@@ -231,11 +237,45 @@ export class Call {
   get picture() { return this.screen ?? this.camera; }
   get muted() { return !this.sound.enabled; }
   set muted(yes) {
-    this.sound.enabled = !yes;
+    this.sound.enabled = this.microphone.enabled = !yes;
     this.on.changed();
   }
   get state() {
     return { muted: this.muted, picture: this.screen ? "screen" : this.camera ? "camera" : "off" };
+  }
+
+  get quiet() { return Boolean(this.filter); }
+
+  async setQuiet(on) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: soundFor(on) });
+    await this.useMicrophone(stream.getAudioTracks()[0], on);
+  }
+
+  async useMicrophone(microphone, quiet) {
+    let filter = null;
+    try {
+      if (quiet) filter = await takeNoiseOut(microphone, () => this.setQuiet(false).catch((error) => console.error(error)));
+    } catch (error) {
+      // Without our filter, the one of the browser is better than nothing.
+      console.warn(error);
+      if (microphone !== this.microphone) microphone.stop();
+      return this.over || this.setQuiet(false);
+    }
+    const old = { microphone: this.microphone, filter: this.filter };
+    const { muted } = this;
+    if (!this.over) {
+      this.microphone = microphone;
+      this.filter = filter;
+      this.sound = filter?.track ?? microphone;
+      this.sound.enabled = microphone.enabled = !muted;
+      if (this.peer) await this.soundLine.sender.replaceTrack(this.sound);
+      this.on.changed();
+    }
+    // The old ones, or the new ones when the call ended meanwhile
+    if (this.microphone !== microphone) microphone.stop();
+    if (this.filter !== filter) filter?.stop();
+    if (this.microphone !== old.microphone) old.microphone.stop();
+    if (this.filter !== old.filter) old.filter?.stop();
   }
 
   async showPicture() {
@@ -276,7 +316,7 @@ export class Call {
   end() {
     this.over = true;
     this.disconnect();
-    for (const track of [this.sound, this.camera, this.screen]) track?.stop();
+    for (const part of [this.microphone, this.filter, this.camera, this.screen]) part?.stop();
   }
 }
 

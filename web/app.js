@@ -4,6 +4,7 @@
 
 import { Call, openCamera, SLOTS } from "./call.js";
 import * as account from "./login.js";
+import * as sound from "./sound.js";
 import * as rooms from "./rooms.js";
 
 const $ = (id) => document.getElementById(id);
@@ -207,6 +208,7 @@ async function enter(id, how) {
         knocks: drawKnocks,
         answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
         people: drawPeople,
+        reaction: (slot, emoji) => drawReaction(slots[slot].element, emoji),
         layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
         out(reason) {
           leave();
@@ -274,6 +276,7 @@ whenPressed($("send"), () => navigator.share({ title: "alap", text: "Join my vid
 
 // People who want to join
 function drawKnocks(people) {
+  if (people.length > $("knocks").childElementCount) sound.play("knock");
   $("knocks").replaceChildren(...people.map(({ id, name }) => {
     const knock = $("knock").content.cloneNode(true).firstElementChild;
     paint(knock.querySelector(".avatar"), name);
@@ -296,6 +299,7 @@ let since = 0;
 let lost = 0;
 let worked = false;
 let lastNames = [];
+let lastPeople = [];
 
 // A shared screen gets a window with its own shape, so nothing is cut off and nothing is empty.
 function followShape(element) {
@@ -339,14 +343,35 @@ function drawTime() {
   $("clock").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+// What the others just did: someone came or left, or turned their microphone or camera on or off.
+function changeOf(people) {
+  const before = lastPeople;
+  lastPeople = people;
+  if (people.length !== before.length) return people.length > before.length ? "joined" : "left";
+  for (const now of people) {
+    const old = before.find(({ slot, name }) => slot === now.slot && name === now.name);
+    if (!old) continue;
+    if (old.muted !== now.muted) return now.muted ? "off" : "on";
+    if ((old.picture === "off") !== (now.picture === "off")) return now.picture === "off" ? "off" : "on";
+  }
+}
+
 // The server says who is where, and who is on the big picture.
 function drawPeople(people, main) {
   if (!people.length) {
-    if (lastNames.length) wait(`${list(lastNames)} left. Your link still works.`);
+    lastPeople = [];
+    if (lastNames.length) {
+      sound.play("left");
+      stopFloating();
+      wait(`${list(lastNames)} left. Your link still works.`);
+    }
     lastNames = [];
     return;
   }
+  const change = changeOf(people);
+  if (change) sound.play(change);
   lastNames = people.map(({ name }) => name);
+  mainSlot = main;
   if (!since) {
     since = Date.now();
     drawTime();
@@ -388,6 +413,7 @@ function drawPeople(people, main) {
   if (view === "strip") tiles.unshift($("you"));
   else if (tiles.length > 2) tiles.push($("you"));
   arrange();
+  fillFloating();
 }
 
 // Puts the tiles in rows, with the last row in the middle. Every tile is two columns wide, so a row can
@@ -415,6 +441,7 @@ async function openCall(name) {
   lost = 0;
   worked = false;
   lastNames = [];
+  lastPeople = [];
   const mine = (call = new Call(stream, {
     track(number, track) {
       const { element, stream } = slots[number];
@@ -450,6 +477,7 @@ async function openCall(name) {
   drawKnocks([]);
   drawButtons();
   show("call");
+  if (sound.wantsQuiet()) mine.useMicrophone(mine.microphone, true).catch((error) => console.warn(error));
   navigator.wakeLock?.request("screen").then((lock) => (mine.over ? lock.release() : (awake = lock)), () => {});
   return mine;
 }
@@ -470,11 +498,15 @@ function leave() {
   document.title = "alap";
   clearInterval(clock);
   since = 0;
+  toggleMenu(false);
+  stopFloating();
+  sound.close();
 }
 
 $("end").onclick = () => {
   if (!call) return;
   leave();
+  sound.play("left");
   delete sessionStorage.room;
   goHome();
   say("Call ended");
@@ -489,6 +521,7 @@ function drawButtons() {
   $("you").classList.toggle("muted", muted);
   $("you").classList.toggle("screen", Boolean(screen));
   $("you").classList.toggle("off", !screen && !camera);
+  icon($("quiet"), "wave", "Noise cancellation", call.quiet);
   $("sharing").hidden = !screen;
   $("share").hidden = Boolean(screen) || !navigator.mediaDevices.getDisplayMedia; // phones cannot share
   const picture = screen ?? camera;
@@ -497,17 +530,115 @@ function drawButtons() {
   if (mine.srcObject?.getVideoTracks()[0] !== picture) mine.srcObject = picture ? new MediaStream([picture]) : null;
 }
 
-whenPressed($("mic"), () => (call.muted = !call.muted));
-whenPressed($("camera"), () => call.setCamera(!call.camera));
+whenPressed($("mic"), () => {
+  call.muted = !call.muted;
+  sound.play(call.muted ? "off" : "on");
+});
+whenPressed($("camera"), async () => {
+  await call.setCamera(!call.camera);
+  sound.play(call?.camera ? "on" : "off");
+});
 whenPressed($("share"), () => call.startSharing());
 whenPressed($("unshare"), () => call.stopSharing());
+
+// ---------- reactions and more ----------
+
+function toggleMenu(open) {
+  $("menu").hidden = !open;
+  $("more").setAttribute("aria-expanded", open);
+  $("float-option").hidden = !document.pictureInPictureEnabled || !since;
+}
+$("more").onclick = () => toggleMenu($("menu").hidden);
+addEventListener("click", ({ target }) => $("menu").hidden || target.closest("#menu, #more") || toggleMenu(false));
+addEventListener("keydown", ({ key }) => {
+  if (key !== "Escape" || $("menu").hidden) return;
+  toggleMenu(false);
+  $("more").focus();
+});
+
+const REACTIONS = { "👍": "Thumbs up", "❤️": "Heart", "😂": "Laugh", "👏": "Clap", "🎉": "Party", "✋": "Raise hand" };
+$("reactions").append(...Object.entries(REACTIONS).map(([emoji, name]) => {
+  const button = Object.assign(document.createElement("button"), { className: "circle", textContent: emoji });
+  button.setAttribute("aria-label", name);
+  button.onclick = () => {
+    room?.send({ type: "react", emoji });
+    drawReaction($("you"), emoji);
+  };
+  return button;
+}));
+
+// Shows it on the picture of the person for a moment.
+function drawReaction(person, emoji) {
+  const reaction = Object.assign(document.createElement("span"), { className: "reaction", textContent: emoji });
+  person.append(reaction);
+  setTimeout(() => reaction.remove(), 2400);
+}
+
+whenPressed($("quiet"), async () => {
+  const on = !call.quiet;
+  sound.setQuiet(on);
+  await call.setQuiet(on);
+});
+
+function drawSounds() {
+  const on = sound.wantsSounds();
+  $("sounds").setAttribute("aria-pressed", on);
+}
+$("sounds").onclick = () => {
+  sound.setSounds(!sound.wantsSounds());
+  drawSounds();
+  sound.play("on");
+};
+drawSounds();
+
+// ---------- picture in picture ----------
+//
+// A small window over all other apps, with the person who is on the big picture or speaks.
+
+let mainSlot = null;
+const floating = $("floating");
+const isFloating = () => document.pictureInPictureElement === floating;
+
+function fillFloating() {
+  if (!floating.srcObject) return;
+  const [track] = slots[mainSlot]?.stream.getVideoTracks() ?? [];
+  if (track && floating.srcObject.getVideoTracks()[0] !== track) floating.srcObject = new MediaStream([track]);
+}
+
+function stopFloating() {
+  if (isFloating()) document.exitPictureInPicture().catch(() => {});
+  floating.srcObject = null;
+}
+
+whenPressed($("float"), async () => {
+  if (isFloating()) return stopFloating();
+  floating.srcObject = new MediaStream();
+  fillFloating();
+  const ready = floating.srcObject.getVideoTracks().length
+    && await new Promise((done) => {
+      floating.onloadedmetadata = () => done(true);
+      setTimeout(() => done(floating.readyState > 0), 2000);
+    });
+  try {
+    if (!ready) throw new Error("No picture yet");
+    await floating.requestPictureInPicture();
+  } catch (error) {
+    stopFloating();
+    throw error;
+  }
+});
+floating.onenterpictureinpicture = () => $("float").setAttribute("aria-pressed", true);
+floating.onleavepictureinpicture = () => {
+  floating.srcObject = null;
+  $("float").setAttribute("aria-pressed", false);
+};
 
 // The buttons fade away when nothing moves.
 let idle = 0;
 function stayAwake() {
   $("call").classList.remove("still");
   clearTimeout(idle);
-  idle = setTimeout(() => $("call").classList.add("still"), 3500);
+  idle = setTimeout(() => $("menu").hidden && $("call").classList.add("still"), 3500);
 }
 for (const event of ["pointermove", "pointerdown", "keydown"]) $("call").addEventListener(event, stayAwake);
 

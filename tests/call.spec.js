@@ -25,8 +25,8 @@ async function videoMoves(video) {
   await expect.poll(() => frames(video)).toBeGreaterThan(before + 20);
 }
 
-async function start(context) {
-  const asha = await open(context, "Asha Sen");
+async function start(context, name = "Asha Sen") {
+  const asha = await open(context, name);
   await button(asha, "Start a call").click();
   await expect(asha.getByText("Waiting for someone to join")).toBeVisible();
   await expect(button(asha, "Copy the link")).toBeVisible();
@@ -304,4 +304,102 @@ test("a full call", async ({ context }) => {
   const page = await open(context, "Ravi Das", "/AbX4");
   await expect(page.getByText("This call is full.")).toBeVisible();
   await expect(button(page, "Join the call")).toBeDisabled();
+});
+
+test("reactions reach the others, and the menu closes", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await join(context, asha, link, "Lila Sen");
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Heart").click();
+  await expect(asha.locator("#you .reaction")).toHaveText("❤️");
+  await expect(lila.locator(".person.main .reaction")).toHaveText("❤️");
+  await expect(lila.locator(".reaction")).toHaveCount(0); // it goes away
+  await asha.keyboard.press("Escape");
+  await expect(asha.locator("#menu")).toBeHidden();
+});
+
+test("noise cancellation loads only when it is turned on", async ({ context }) => {
+  const loaded = [];
+  context.on("request", (request) => request.url().includes("/noise/") && loaded.push(request.url()));
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await join(context, asha, link, "Lila Sen");
+  expect(loaded).toEqual([]);
+  await button(asha, "Reactions and more").click();
+  const quiet = button(asha, "Noise cancellation");
+  await expect(quiet).toHaveAttribute("aria-pressed", "false");
+  await quiet.click();
+  await expect(quiet).toHaveAttribute("aria-pressed", "true");
+  expect(loaded.join()).toContain("rnnoise.wasm");
+
+  // Muting still works, and turning it off again too
+  await button(asha, "Mute").click();
+  await expect(lila.locator(".person.main.muted")).toBeVisible();
+  await button(asha, "Reactions and more").click(); // a click outside has closed it
+  await quiet.click();
+  await expect(quiet).toHaveAttribute("aria-pressed", "false");
+  await expect(button(asha, "Unmute")).toBeVisible();
+});
+
+test("the filter takes the noise of a fan away", async ({ context }) => {
+  const page = await open(context, "Nora Sen");
+  await button(page, "Start a call").click(); // browsers want a click before sound
+  const { before, after } = await page.evaluate(async () => {
+    const { takeNoiseOut } = await import("/sound.js");
+    const audio = new AudioContext({ sampleRate: 48_000 });
+    const fan = audio.createBuffer(1, 96_000, 48_000);
+    let last = 0;
+    fan.getChannelData(0).forEach((_, i, all) => (all[i] = 1.5 * (last = last * 0.98 + (Math.random() - 0.5) * 0.02)));
+    const source = new AudioBufferSourceNode(audio, { buffer: fan, loop: true });
+    const out = new MediaStreamAudioDestinationNode(audio, { channelCount: 1 });
+    source.connect(out);
+    source.start();
+    const [microphone] = out.stream.getAudioTracks();
+    const filter = await takeNoiseOut(microphone, () => {});
+    const loudness = async (track) => {
+      const meter = audio.createAnalyser();
+      audio.createMediaStreamSource(new MediaStream([track])).connect(meter);
+      const wave = new Float32Array(meter.fftSize);
+      const all = [];
+      for (let i = 0; i < 21; i++) {
+        await new Promise((done) => setTimeout(done, 50));
+        meter.getFloatTimeDomainData(wave);
+        all.push(Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length));
+      }
+      return all.sort((a, b) => a - b)[10]; // the middle one, so one hiccup of a busy computer does not count
+    };
+    await new Promise((done) => setTimeout(done, 2000)); // it learns the noise first
+    return { before: await loudness(microphone), after: await loudness(filter.track) };
+  });
+  console.log("noise", before.toFixed(4), "->", after.toFixed(4));
+  expect(before).toBeGreaterThan(0.01);
+  expect(after).toBeLessThan(before / 5);
+});
+
+test("sounds only for people, microphones and cameras", async ({ context }) => {
+  // The sounds are written down instead of played.
+  await context.route("**/sound.js", async (route) => {
+    const file = await (await route.fetch()).text();
+    const body = file.replace("export function play(name) {", "$&\n  (window.played ??= []).push(name);");
+    await route.fulfill({ contentType: "text/javascript", body });
+  });
+  const heard = (page) => page.evaluate(() => (window.played ?? []).splice(0).join(" "));
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await join(context, asha, link, "Lila Sen");
+  expect(await heard(asha)).toBe("knock joined");
+  await heard(lila);
+
+  for (const [press, sound] of [["Mute", "off"], ["Unmute", "on"], ["Turn camera off", "off"], ["Turn camera on", "on"]]) {
+    await button(asha, press).click();
+    await expect.poll(() => heard(asha)).toBe(sound);
+    await expect.poll(() => heard(lila)).toBe(sound);
+  }
+  // Other buttons and reactions are silent
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Heart").click();
+  await expect(lila.locator(".reaction")).toHaveText("❤️");
+  expect((await heard(asha)) + (await heard(lila))).toBe("");
+
+  await button(asha, "End call").click();
+  expect(await heard(asha)).toBe("left");
+  await expect.poll(() => heard(lila)).toBe("left");
 });

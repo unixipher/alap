@@ -28,6 +28,7 @@ pub enum Ask {
     State { state: Sending },
     /// Let someone in, or not.
     Allow { id: u64, yes: bool },
+    React { emoji: String },
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -78,6 +79,7 @@ pub enum Tell {
     People { people: Vec<Other>, main: Option<usize> },
     /// Which sizes of your video somebody watches.
     Layers { on: Vec<(&'static str, u64)> },
+    Reaction { slot: usize, emoji: &'static str },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

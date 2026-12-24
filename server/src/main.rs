@@ -37,6 +37,7 @@ use tokio::{
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 const PING_EVERY: Duration = Duration::from_secs(20);
+const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "👏", "🎉", "✋"];
 const SILENT_LIMIT: Duration = Duration::from_secs(50);
 
 struct App {
@@ -190,6 +191,10 @@ fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
             if let Some((room, entry)) = app.rooms.lock().unwrap().allow(person, id, yes)? {
                 app.media.send(Command::Enter { room, entry }).ok()?;
             }
+        }
+        Ask::React { emoji } => {
+            let emoji = REACTIONS.into_iter().find(|known| *known == emoji)?;
+            app.media.send(Command::React { connection: person.connection, emoji }).ok()?;
         }
         Ask::State { state } => app.media.send(Command::State { connection: person.connection, state }).ok()?,
     }

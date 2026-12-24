@@ -38,6 +38,10 @@
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7.5V12l3 2"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M8 14s1.5 2.5 4 2.5 4-2.5 4-2.5M9 9.5v.01M15 9.5v.01"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></symbol>
+  <symbol id="i-float" viewBox="0 0 24 24"><path d="M21 10V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5"/><rect x="12" y="13" width="10" height="7" rx="1.5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20.5a2.3 2.3 0 0 0 4 0"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
@@ -132,8 +136,16 @@
     <button class="circle" id="mic" aria-label="Mute"><svg><use href="#i-mic"/></svg></button>
     <button class="circle" id="camera" aria-label="Turn camera off"><svg><use href="#i-video"/></svg></button>
     <button class="circle" id="share" aria-label="Share your screen"><svg><use href="#i-screen"/></svg></button>
+    <button class="circle" id="more" aria-label="Reactions and more" aria-expanded="false" aria-controls="menu"><svg><use href="#i-smile"/></svg></button>
     <button class="circle stop" id="end" aria-label="End call"><svg><use href="#i-end"/></svg></button>
+    <div id="menu" hidden>
+      <div id="reactions"></div>
+      <label class="option">Noise cancellation <button class="circle" id="quiet" aria-label="Noise cancellation"><svg><use href="#i-wave"/></svg></button></label>
+      <label class="option" id="float-option">Picture in picture <button class="circle" id="float" aria-label="Picture in picture"><svg><use href="#i-float"/></svg></button></label>
+      <label class="option">Sounds <button class="circle" id="sounds" aria-label="Sounds"><svg><use href="#i-bell"/></svg></button></label>
+    </div>
   </div>
+  <video id="floating" autoplay playsinline muted aria-hidden="true"></video>
 </main>
 
 <template id="person">

@@ -48,6 +48,8 @@ const PROVEN_RATE: f64 = 3e6;
 const RETRY_RATE: f64 = 400e3;
 
 const SETTLE_EVERY: Duration = Duration::from_millis(200);
+/// One person can react this often.
+const REACT_EVERY: Duration = Duration::from_millis(150);
 const KEYFRAME_EVERY: Duration = Duration::from_millis(500);
 /// A layer without a picture for this long is off.
 const LIVE: Duration = Duration::from_millis(1200);
@@ -64,6 +66,7 @@ const SPEECH: f32 = 72.0;
 pub enum Command {
     Enter { room: String, entry: Entry },
     State { connection: u64, state: Sending },
+    React { connection: u64, emoji: &'static str },
     Leave { connection: u64 },
 }
 
@@ -125,6 +128,7 @@ struct Member {
     state: Sending,
     rtc: Rtc,
     wake: Instant,
+    reacted: Option<Instant>,
 
     // What they send
     sound_in: Option<Mid>,
@@ -267,6 +271,7 @@ impl Media {
                 let room = member.room.clone();
                 self.settle(&room);
             }
+            Command::React { connection, emoji } => self.react(connection, emoji),
             Command::Leave { connection } => self.leave(connection),
         }
     }
@@ -300,6 +305,7 @@ impl Media {
             state,
             rtc,
             wake: now,
+            reacted: None,
             sound_in: None,
             video_in: [None; 2],
             layers: Default::default(),
@@ -316,6 +322,19 @@ impl Media {
         self.members.insert(id, member);
         self.drive(id);
         self.settle(&room);
+    }
+
+    fn react(&mut self, id: u64, emoji: &'static str) {
+        let Some(member) = self.members.get_mut(&id) else { return };
+        if member.reacted.is_some_and(|at| at.elapsed() < REACT_EVERY) {
+            return;
+        }
+        member.reacted = Some(Instant::now());
+        for viewer in self.viewers(id).into_iter().filter_map(|viewer| self.members.get(&viewer)) {
+            if let Some(slot) = viewer.slots.iter().position(|slot| slot.from == Some(id)) {
+                viewer.person.tell(Tell::Reaction { slot, emoji });
+            }
+        }
     }
 
     fn leave(&mut self, id: u64) {

@@ -61,7 +61,7 @@ const NO = {
 };
 
 // Goes into a room. `how` is "new" for a new code, "join" for someone's link, or "back" after a reload.
-// `hear` has: wait(), entered(), knocks(people), answer(sdp), people(people, main), layers(names), out(reason)
+// `hear` has: wait(), entered(), knocks(people), answer(sdp), people(people, main), layers(names), reaction(slot, emoji), out(reason)
 export function enterRoom(room, name, how, call, hear) {
   return new Promise((done, fail) => {
     let inside = false;
@@ -92,6 +92,7 @@ export function enterRoom(room, name, how, call, hear) {
       answer: ({ sdp }) => hear.answer(sdp),
       people: ({ people, main }) => hear.people(people, main),
       layers: ({ on }) => hear.layers(on),
+      reaction: ({ slot, emoji }) => hear.reaction(slot, emoji),
     });
     // The person may leave before anyone let them in.
     call.stopAsking = () => {
