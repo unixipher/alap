@@ -51,3 +51,52 @@ export function watchRoom(room, name, next) {
     busy: () => next([], "Too many tries. Please wait a minute."),
   }).close;
 }
+
+const NO = {
+  taken: "This link is used by someone else now.",
+  full: "This call is full.",
+  gone: "They are not in the call any more.",
+  declined: "They did not let you in.",
+  busy: "Too many tries. Please wait a minute.",
+};
+
+// Goes into a room. `how` is "new" for a new code, "join" for someone's link, or "back" after a reload.
+// `hear` has: wait(), entered(), knocks(people), answer(sdp), people(people, main), layers(names), out(reason)
+export function enterRoom(room, name, how, call, hear) {
+  return new Promise((done, fail) => {
+    let inside = false;
+    const stop = (text, refused = false) => {
+      clearTimeout(timer);
+      mine.close();
+      if (inside) hear.out(text);
+      else fail(Object.assign(new Error(text), { refused }));
+    };
+    const timer = setTimeout(() => stop("Could not reach the server. Please try again."), 12_000);
+    const answers = {};
+    for (const [type, text] of Object.entries(NO)) answers[type] = () => stop(text, type === "taken");
+    const mine = line(name, async () => ({ type: "enter", room, how, offer: await call.offer(), state: call.state }), {
+      ...answers,
+      wait() {
+        clearTimeout(timer);
+        hear.wait();
+      },
+      entered() {
+        clearTimeout(timer);
+        inside = true;
+        how = "back";
+        done(mine);
+        mine.send({ type: "state", state: call.state });
+        hear.entered();
+      },
+      knocks: ({ people }) => hear.knocks(people),
+      answer: ({ sdp }) => hear.answer(sdp),
+      people: ({ people, main }) => hear.people(people, main),
+      layers: ({ on }) => hear.layers(on),
+    });
+    // The person may leave before anyone let them in.
+    call.stopAsking = () => {
+      clearTimeout(timer);
+      mine.close();
+    };
+  });
+}
