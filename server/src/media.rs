@@ -142,3 +142,30 @@ struct Member {
     wish: (f64, f64),
     people_told: Option<Tell>,
 }
+
+#[derive(Clone, Copy, Default)]
+struct Layer {
+    last: Option<Instant>,
+    limit: f64, // the bitrate that all its viewers can receive
+    watched: Option<Instant>,
+    keyframe_asked: Option<Instant>,
+}
+
+impl Layer {
+    fn is_live(&self) -> bool {
+        self.last.is_some_and(|last| last.elapsed() < LIVE)
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    sound: Option<Mid>,
+    video: Option<Mid>,
+    from: Option<u64>,
+    layer: Option<usize>, // the layer we pass on now
+    want: usize,          // the layer to change to at its next keyframe
+    paused: bool,
+    new_sound: bool,
+    sound_clock: Clock,
+    video_clock: Clock,
+}
