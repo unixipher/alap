@@ -144,3 +144,17 @@ impl Room {
     fn is_kept(&self) -> bool {
         self.empty_since.is_some_and(|since| since.elapsed() < KEEP_ROOM)
     }
+
+    /// The person who lets others in.
+    fn host(&self) -> Option<&Person> {
+        self.inside.iter().find(|person| person.user == self.owner).or(self.inside.first())
+    }
+
+    fn tell_knocks(&self) {
+        let host = self.host().map(|host| host.connection);
+        for person in &self.inside {
+            let knocks = if Some(person.connection) == host { &self.knocking[..] } else { &[] };
+            let knock = |entry: &Entry| Knock { id: entry.person.connection, name: entry.person.name.clone() };
+            person.tell(Tell::Knocks { people: knocks.iter().map(knock).collect() });
+        }
+    }
