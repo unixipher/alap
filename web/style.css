@@ -194,3 +194,11 @@ header {
 #call[data-view="strip"] { grid-template: minmax(0, 1fr) var(--row) / minmax(0, 1fr) repeat(var(--columns), auto) minmax(0, 1fr); }
 [data-view="strip"] .person:not(.main) { height: var(--row); width: min(var(--row) * 1.6, (100vw - (var(--columns) + 3) * var(--gap)) / var(--columns)); }
 [data-view="strip"] .person:not(.main) .badge { inset: 0 0 1.4rem; width: 2.1rem; height: 2.1rem; }
+
+/* From three people on, everyone has the same size. */
+#call[data-view="grid"] { grid-template: repeat(var(--rows), minmax(0, 1fr)) auto / repeat(var(--columns), minmax(0, 1fr)); }
+[data-view="grid"] .avatar { width: 5.5rem; height: 5.5rem; font-size: 2.1rem; }
+[data-view="grid"] .badge { width: 3.5rem; height: 3.5rem; }
+[data-view="grid"] .off .badge { --at: 2.1rem; width: 2.1rem; height: 2.1rem; }
+[data-view="grid"] .bar { grid-area: calc(var(--rows) + 1) / 1 / auto / -1; margin: 0; }
+[data-view="grid"] #bar-photo { display: none; }
