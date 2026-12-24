@@ -256,3 +256,26 @@ export class Call {
     }
     await this.showPicture();
   }
+
+  async startSharing() {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: SCREEN });
+    const [screen] = stream.getVideoTracks();
+    if (this.over) return screen.stop();
+    this.screen = screen;
+    screen.onended = () => this.stopSharing(); // "Stop sharing" in the browser
+    await this.showPicture();
+  }
+
+  async stopSharing() {
+    if (!this.screen) return;
+    this.screen.stop();
+    this.screen = null;
+    if (!this.over) await this.showPicture();
+  }
+
+  end() {
+    this.over = true;
+    this.disconnect();
+    for (const track of [this.sound, this.camera, this.screen]) track?.stop();
+  }
+}
