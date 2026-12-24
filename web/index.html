@@ -124,3 +124,32 @@
     <button class="circle stop" id="end" aria-label="End call"><svg><use href="#i-end"/></svg></button>
   </div>
 </main>
+
+<template id="person">
+  <section class="person" hidden>
+    <video autoplay playsinline></video>
+    <span class="avatar"></span>
+    <span class="pill"></span>
+    <span class="badge"><svg><use href="#i-mic-off"/></svg></span>
+  </section>
+</template>
+
+<template id="past-call">
+  <li>
+    <span class="circle tint"><svg><use href="#i-history"/></svg></span>
+    <div class="who"><strong></strong><span class="quiet"></span></div>
+    <label class="link">Join again <button class="circle tint"><svg><use href="#i-video"/></svg></button></label>
+  </li>
+</template>
+
+<template id="knock">
+  <div class="pill knock">
+    <span class="avatar"></span>
+    <div class="who"><strong></strong><span class="quiet">wants to join</span></div>
+    <button class="circle"><svg><use href="#i-close"/></svg></button>
+    <button class="circle go"><svg><use href="#i-check"/></svg></button>
+  </div>
+</template>
+
+</body>
+</html>
