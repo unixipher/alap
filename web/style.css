@@ -160,6 +160,11 @@ header {
 .person { position: relative; overflow: hidden; border-radius: clamp(1.25rem, 2.4vw, 2rem); background: #d5dcdf; }
 .person video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .person.screen video { object-fit: contain; }
+/* Video from a phone is upright. On a wide page, show all of it. */
+@media (min-aspect-ratio: 4/5) {
+  .person.upright video { object-fit: contain; }
+  #you.upright:not(.screen) video { object-fit: cover; }
+}
 /* A shared screen has the shape of what is shared. */
 .person.main.screen { place-self: center; width: min(100%, (100dvh - 2 * var(--gap) - var(--below, 0rem)) * var(--shape, 1.78)); aspect-ratio: var(--shape, 1.78); border-radius: 1rem; }
 [data-view="strip"] { --below: calc(var(--row) + var(--gap)); }
@@ -230,6 +235,13 @@ header {
 #reactions { display: flex; justify-content: space-between; margin-bottom: 0.5rem; }
 #reactions .circle { font-size: 1.4rem; }
 .option { display: flex; align-items: center; justify-content: space-between; padding: 0.3rem 0 0.3rem 0.5rem; cursor: pointer; }
+#code-option { cursor: auto; padding-bottom: 0.4rem; }
+#code-option p { margin: 0.3rem 0 0; font-size: 0.85rem; line-height: 1.4; }
+#code { font-size: 1.05rem !important; font-variant-numeric: tabular-nums; user-select: all; }
+.locked { display: flex; align-items: center; gap: 0.45rem; }
+.locked svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#flip { --size: 2.3rem; position: absolute; top: 0.4rem; right: 0.4rem; background: var(--white); }
+[data-others="0"] #flip { --size: 3.1rem; top: auto; right: 1rem; bottom: 6.5rem; }
 .reaction { position: absolute; left: 50%; bottom: 14%; z-index: 1; translate: -50%; font-size: clamp(2.2rem, 5vw, 4.5rem); line-height: 1; pointer-events: none; animation: rise 2.4s ease-out both; }
 @keyframes rise {
   0% { opacity: 0; transform: scale(0.4); }

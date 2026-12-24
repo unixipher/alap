@@ -1,6 +1,7 @@
 // Your camera, microphone and screen, and the connection that carries them to our server.
 // You send your video once. The server passes it on, and sends you the video of the others.
 
+import { canLock, CONNECTION, Lock } from "./lock.js";
 import { takeNoiseOut, wantsQuiet } from "./sound.js";
 
 export const SLOTS = 7; // the most other people in a call
@@ -17,7 +18,7 @@ const WEAK = 150_000;
 const TRY = 4_000;
 const PATIENCE = 5_000;
 
-const CAMERA = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 }, facingMode: "user" };
+const CAMERA = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } };
 // Our noise filter and the one of the browser would spoil each other.
 const soundFor = (quiet) => ({ echoCancellation: true, noiseSuppression: !quiet, autoGainControl: true });
 const SCREEN = { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } };
@@ -38,9 +39,11 @@ const sizeFor = (rate, now) => [2, 1, 0].find((n) => rate >= SIZES[n].needs * (n
 // Asks for the camera and microphone. Without a camera, the call uses sound only.
 export async function openCamera() {
   if (!navigator.mediaDevices) throw new Error("Video calls need a secure (https) address.");
+  // Never without encryption
+  if (!canLock()) throw new Error("This browser cannot protect your call. Please update it, then try again.");
   const audio = soundFor(wantsQuiet());
   try {
-    return await navigator.mediaDevices.getUserMedia({ video: CAMERA, audio });
+    return await navigator.mediaDevices.getUserMedia({ video: { ...CAMERA, facingMode: "user" }, audio });
   } catch {
     try {
       return await navigator.mediaDevices.getUserMedia({ audio });
@@ -51,7 +54,7 @@ export async function openCamera() {
 }
 
 export class Call {
-  // `on` has: track(slot, track), connected(), lost(), changed()
+  // `on` has: track(slot, track), connected(), lost(), changed(), secret(to, data)
   constructor(stream, on) {
     this.on = on;
     this.over = false;
@@ -59,8 +62,10 @@ export class Call {
     this.filter = null; // takes the noise out
     this.sound = this.microphone; // what the others hear
     this.camera = stream.getVideoTracks()[0] ?? null;
+    this.facing = "user"; // or "environment", the camera on the back of a phone
     this.screen = null;
     this.peer = null;
+    this.lock = new Lock((to, data) => this.on.secret(to, data));
   }
 
   // ---------- connection ----------
@@ -68,7 +73,7 @@ export class Call {
   // Starts a fresh connection. Returns what to send to the server.
   async offer() {
     this.disconnect();
-    const peer = (this.peer = new RTCPeerConnection());
+    const peer = (this.peer = new RTCPeerConnection(CONNECTION));
     this.changing = null;
     this.wanted = [];
     this.size = 2;
@@ -89,6 +94,11 @@ export class Call {
       for (let slot = 0; slot < SLOTS; slot++) slots.set(peer.addTransceiver(kind, { direction: "recvonly" }), slot);
     }
     preferHardwareVideo(peer);
+    await this.lock.reset();
+    if (peer !== this.peer) throw new Error("The call is over");
+    this.lock.onSender(this.soundLine.sender, false);
+    for (const { sender } of [this.full, this.small]) this.lock.onSender(sender, true);
+    for (const [{ receiver }, slot] of slots) this.lock.onReceiver(receiver, receiver.track.kind === "video", slot);
 
     peer.ontrack = ({ transceiver, track }) => this.on.track(slots.get(transceiver), track);
     peer.onconnectionstatechange = () => {
@@ -286,14 +296,36 @@ export class Call {
   // Really turns the camera off, so its light goes out and its memory is freed.
   async setCamera(on) {
     if (on) {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: CAMERA });
-      const [camera] = stream.getVideoTracks();
+      const camera = await this.findCamera();
       if (this.over) return camera.stop();
       this.camera = camera;
     } else {
       this.camera?.stop();
       this.camera = null;
     }
+    await this.showPicture();
+  }
+
+  async findCamera() {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { ...CAMERA, facingMode: this.facing } });
+    return stream.getVideoTracks()[0];
+  }
+
+  // Changes between the front and the back of a phone. Phones open only one camera at a time.
+  async flipCamera() {
+    const before = this.facing;
+    this.camera?.stop();
+    this.facing = before === "user" ? "environment" : "user";
+    let camera = null;
+    try {
+      camera = await this.findCamera();
+    } catch (error) {
+      console.warn(error);
+      this.facing = before;
+      camera = await this.findCamera().catch(() => null);
+    }
+    if (this.over) return camera?.stop();
+    this.camera = camera;
     await this.showPicture();
   }
 
@@ -316,6 +348,7 @@ export class Call {
   end() {
     this.over = true;
     this.disconnect();
+    this.lock.close();
     for (const part of [this.microphone, this.filter, this.camera, this.screen]) part?.stop();
   }
 }

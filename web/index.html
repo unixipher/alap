@@ -41,6 +41,8 @@
   <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M8 14s1.5 2.5 4 2.5 4-2.5 4-2.5M9 9.5v.01M15 9.5v.01"/></symbol>
   <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></symbol>
   <symbol id="i-float" viewBox="0 0 24 24"><path d="M21 10V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5"/><rect x="12" y="13" width="10" height="7" rx="1.5"/></symbol>
+  <symbol id="i-flip" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.5L20 15.5M20 20v-4.5h-4.5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20.5a2.3 2.3 0 0 0 4 0"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></symbol>
@@ -105,6 +107,7 @@
     <video id="mine" autoplay playsinline muted></video>
     <span class="avatar" id="my-photo"></span>
     <span class="pill">You</span>
+    <button class="circle" id="flip" aria-label="Switch camera" hidden><svg><use href="#i-flip"/></svg></button>
     <span class="badge"><svg><use href="#i-mic-off"/></svg></span>
   </section>
 
@@ -143,6 +146,11 @@
       <label class="option">Noise cancellation <button class="circle" id="quiet" aria-label="Noise cancellation"><svg><use href="#i-wave"/></svg></button></label>
       <label class="option" id="float-option">Picture in picture <button class="circle" id="float" aria-label="Picture in picture"><svg><use href="#i-float"/></svg></button></label>
       <label class="option">Sounds <button class="circle" id="sounds" aria-label="Sounds"><svg><use href="#i-bell"/></svg></button></label>
+      <div class="option" id="code-option">
+        <div><span class="locked"><svg><use href="#i-lock"/></svg>End-to-end encrypted</span>
+        <p class="quiet">Everyone sees the same code when nobody is listening in.</p>
+        <p id="code" aria-label="Security code"></p></div>
+      </div>
     </div>
   </div>
   <video id="floating" autoplay playsinline muted aria-hidden="true"></video>

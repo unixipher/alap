@@ -403,3 +403,191 @@ test("sounds only for people, microphones and cameras", async ({ context }) => {
   expect(await heard(asha)).toBe("left");
   await expect.poll(() => heard(lila)).toBe("left");
 });
+
+const showCode = async (page) => {
+  await button(page, "Reactions and more").click();
+  await expect(page.locator("#code")).toHaveText(/^(\d{5} ?){6}$/);
+  return page.locator("#code").textContent();
+};
+// How much video came in, and how much of it could be shown
+const received = (page) => page.evaluate(async () => {
+  let bytes = 0;
+  let shown = 0;
+  for (const line of (await window.peer.getStats()).values()) {
+    if (line.type !== "inbound-rtp" || line.kind !== "video") continue;
+    bytes += line.bytesReceived;
+    shown += line.framesDecoded ?? 0;
+  }
+  return { bytes, shown };
+});
+const keepPeer = (context) => context.addInitScript(() => {
+  const Real = RTCPeerConnection;
+  window.RTCPeerConnection = class extends Real {
+    constructor(...all) { super(...all); window.peer = this; }
+  };
+});
+// Changes what the server says or hears, like a server that cheats
+const cheat = (page, change) => page.routeWebSocket("**/ws", (line) => {
+  const server = line.connectToServer();
+  server.onMessage((text) => {
+    const message = change(JSON.parse(text));
+    if (message) line.send(JSON.stringify(message));
+  });
+});
+
+test("everyone has the same security code, and it changes with the people", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await join(context, asha, link, "Lila Sen");
+  const first = await showCode(asha);
+  expect(await showCode(lila)).toBe(first);
+  const omar = await join(context, asha, link, "Omar Ali");
+  await expect(asha.locator("#code")).not.toHaveText(first);
+  const second = await showCode(omar);
+  for (const page of [asha, lila]) {
+    await expect(page.locator("#code")).toHaveText(second);
+    for (const n of [0, 1]) await videoMoves(page.locator(".person:visible:not(#you) video").nth(n));
+  }
+});
+
+test("without the key, the video cannot be opened", async ({ context }) => {
+  await keepPeer(context);
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  await cheat(lila, (message) => message.type !== "secret" && message);
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await expect.poll(async () => (await received(lila)).bytes, { timeout: 20_000 }).toBeGreaterThan(200_000);
+  expect((await received(lila)).shown).toBe(0);
+  await videoMoves(main(asha)); // the other way still works
+});
+
+test("a server that swaps a key shows up in the security code", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  await lila.goto(link + "?as=Lila Sen");
+  const { publicKey } = await lila.evaluate(async () => {
+    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    return { publicKey: btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)))) };
+  });
+  await cheat(lila, (message) => {
+    if (message.type === "people") for (const person of message.people) person.key = publicKey;
+    return message;
+  });
+  await lila.reload();
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await expect(lila.locator("#call")).toHaveAttribute("data-state", "talking");
+  expect(await showCode(lila)).not.toBe(await showCode(asha));
+});
+
+test("locked frames open again, and show nothing on the way", async ({ context }) => {
+  const page = await open(context, "Nora Sen");
+  const problems = await page.evaluate(async () => {
+    const { lock, unlock } = await import("/frames.js");
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    const problems = [];
+    if (await lock(new Uint8Array(50), false, null, 1)) problems.push("something went out without a key");
+    const known = new Map([[7, key]]);
+    const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    const start = [0, 0, 0, 1];
+    for (let n = 0; n < 3000; n++) {
+      const kind = ["sound", "vp8", "h264"][n % 3];
+      const body = crypto.getRandomValues(new Uint8Array(1 + (n * 7) % 1500));
+      if (n % 2) body.forEach((x, i) => (body[i] = x % 4)); // many zeros
+      let head = [];
+      if (kind === "vp8") head = n % 4 ? [0x31, 2, 3] : [0x10, 2, 0, 0x9d, 1, 0x2a, 1, 2, 3, 4];
+      // The size and settings first, then a picture. Zeros at the end of the open part are the hard case.
+      if (kind === "h264") head = n % 4 ? [...start, 0x41, 0x9a, n % 5 ? 1 : 0, 0] : [...start, 0x67, 1, 2, 3, ...start, 0x68, 4, 5, 0, 0, 1, 0x65, 0x88, 0x84, n % 7];
+      const plain = new Uint8Array([...head, ...body]);
+      const locked = await lock(plain, kind !== "sound", { number: 7, key }, n * 65_537);
+      const opened = await unlock(locked.slice(), kind !== "sound", known);
+      if (!opened || !same(opened, plain)) problems.push(`${kind} ${n} is different`);
+      const open = kind === "sound" ? 1 : head.length;
+      if (body.length > 20 && same(locked.subarray(open, open + body.length), plain.subarray(open))) problems.push(`${kind} ${n} is not locked`);
+      if (kind === "h264") {
+        for (let i = open; i + 2 < locked.length; i++) {
+          if (!locked[i] && !locked[i + 1] && locked[i + 2] < 3) { problems.push(`h264 ${n} has a false start`); break; }
+        }
+        // The server writes every start as 0 0 0 1.
+        const text = [...locked].join(" ").replace(/(?<!\b0 )\b0 0 1 101 /, "0 0 0 1 101 ");
+        const again = await unlock(new Uint8Array(text.split(" ")), true, known);
+        if (!again) problems.push(`h264 ${n} does not survive the server`);
+      }
+      locked[locked.length - 8] ^= 1;
+      if (await unlock(locked, kind !== "sound", known).catch(() => null)) problems.push(`${kind} ${n} was changed and still opens`);
+    }
+    return problems.slice(0, 10);
+  });
+  expect(problems).toEqual([]);
+});
+
+// Takes the place of a phone, which sends its picture sideways and says how to turn it.
+const bePhone = (page) => page.addInitScript(() => {
+  window.turn = 90;
+  window.asked = [];
+  const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.enumerateDevices = async () => [{ kind: "videoinput" }, { kind: "videoinput" }];
+  navigator.mediaDevices.getUserMedia = async (want) => {
+    const stream = await real(want);
+    if (!want.video) return stream;
+    window.asked.push(want.video.facingMode);
+    const [camera] = stream.getVideoTracks();
+    camera.stop();
+    stream.removeTrack(camera);
+    const track = new MediaStreamTrackGenerator({ kind: "video" });
+    const out = track.writable.getWriter();
+    const canvas = new OffscreenCanvas(1280, 720);
+    const draw = canvas.getContext("2d");
+    let n = 0;
+    const timer = setInterval(() => {
+      if (track.readyState === "ended") return clearInterval(timer);
+      draw.fillStyle = `hsl(${n++} 60% 50%)`;
+      draw.fillRect(0, 0, 1280, 720);
+      out.write(new VideoFrame(canvas, { timestamp: performance.now() * 1000, rotation: window.turn })).catch(() => {});
+    }, 33);
+    stream.addTrack(track);
+    return stream;
+  };
+});
+
+test("a phone sends upright video, and can switch its camera", async ({ context, browser }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  await expect(button(asha, "Switch camera")).toBeHidden(); // computers do not need it
+  const pocket = await browser.newContext({
+    viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true,
+    baseURL: "http://localhost:5174", permissions: ["camera", "microphone"],
+  });
+  await pocket.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  const phone = await pocket.newPage();
+  await bePhone(phone);
+  await phone.goto(`${link}?as=Lila Sen`);
+  await button(phone, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+
+  const isUpright = (page, video) => page.locator(video).evaluate((v) => v.videoHeight > v.videoWidth);
+  await expect.poll(() => isUpright(asha, ".person.main video")).toBe(true);
+  expect(await isUpright(phone, "#mine")).toBe(true);
+  await expect(asha.locator(".person.main video")).toHaveCSS("object-fit", "contain");
+  await phone.evaluate(() => { window.turn = 0; }); // they turn the phone
+  await expect.poll(() => isUpright(asha, ".person.main video")).toBe(false);
+  await phone.evaluate(() => { window.turn = 90; });
+  await expect.poll(() => isUpright(asha, ".person.main video")).toBe(true);
+
+  await expect(phone.locator("#mine.mirror")).toHaveCount(1);
+  await button(phone, "Switch camera").click();
+  await expect(phone.locator("#mine.mirror")).toHaveCount(0); // the back camera is not a mirror
+  expect(await phone.evaluate(() => window.asked)).toEqual(["user", "environment"]);
+  await videoMoves(main(asha));
+  await button(phone, "Switch camera").click();
+  await expect(phone.locator("#mine.mirror")).toHaveCount(1);
+  await videoMoves(main(asha));
+  if (process.env.PICTURES) {
+    await asha.screenshot({ path: "desk.png" });
+    await phone.screenshot({ path: "phone.png" });
+    await button(asha, "End call").click();
+    await expect(phone.getByText("Your link still works.")).toBeVisible();
+    await phone.screenshot({ path: "alone.png" });
+  }
+  await pocket.close();
+});

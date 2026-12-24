@@ -208,6 +208,7 @@ async function enter(id, how) {
         knocks: drawKnocks,
         answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
         people: drawPeople,
+        code: (code) => ($("code").textContent = code),
         reaction: (slot, emoji) => drawReaction(slots[slot].element, emoji),
         layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
         out(reason) {
@@ -304,7 +305,11 @@ let lastPeople = [];
 // A shared screen gets a window with its own shape, so nothing is cut off and nothing is empty.
 function followShape(element) {
   const video = element.querySelector("video");
-  video.onresize = () => video.videoHeight && element.style.setProperty("--shape", video.videoWidth / video.videoHeight);
+  video.onresize = () => {
+    if (!video.videoHeight) return;
+    element.style.setProperty("--shape", video.videoWidth / video.videoHeight);
+    element.classList.toggle("upright", video.videoHeight > video.videoWidth); // a phone
+  };
 }
 followShape($("you"));
 
@@ -436,8 +441,16 @@ function arrange() {
 }
 tall.onchange = arrange;
 
+// Phones have a camera on the front and one on the back.
+let canFlip = false;
+async function findCameras() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  canFlip = matchMedia("(pointer: coarse)").matches && devices.filter(({ kind }) => kind === "videoinput").length > 1;
+}
+
 async function openCall(name) {
   const stream = await openCamera();
+  await findCameras().catch((error) => console.warn(error));
   lost = 0;
   worked = false;
   lastNames = [];
@@ -463,6 +476,7 @@ async function openCall(name) {
       stayAwake();
       room?.restart();
     },
+    secret: (to, data) => room?.send({ type: "secret", to, data }),
     changed() {
       room?.send({ type: "state", state: mine.state });
       drawButtons();
@@ -526,7 +540,8 @@ function drawButtons() {
   $("share").hidden = Boolean(screen) || !navigator.mediaDevices.getDisplayMedia; // phones cannot share
   const picture = screen ?? camera;
   const mine = $("mine");
-  mine.classList.toggle("mirror", !screen);
+  mine.classList.toggle("mirror", !screen && call.facing === "user");
+  $("flip").hidden = !canFlip || !camera || Boolean(screen);
   if (mine.srcObject?.getVideoTracks()[0] !== picture) mine.srcObject = picture ? new MediaStream([picture]) : null;
 }
 
@@ -538,6 +553,7 @@ whenPressed($("camera"), async () => {
   await call.setCamera(!call.camera);
   sound.play(call?.camera ? "on" : "off");
 });
+whenPressed($("flip"), () => call.flipCamera());
 whenPressed($("share"), () => call.startSharing());
 whenPressed($("unshare"), () => call.stopSharing());
 
@@ -546,6 +562,7 @@ whenPressed($("unshare"), () => call.stopSharing());
 function toggleMenu(open) {
   $("menu").hidden = !open;
   $("more").setAttribute("aria-expanded", open);
+  $("code-option").hidden = !since;
   $("float-option").hidden = !document.pictureInPictureEnabled || !since;
 }
 $("more").onclick = () => toggleMenu($("menu").hidden);

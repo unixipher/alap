@@ -29,6 +29,7 @@ It must pass on WebSockets and keep the `Host` header.
 - With two people, the other person fills the page in up to 1080p at 60 frames per second. With three, the two others are side by side. From four on, everyone has a tile of the same size. A shared screen is big, with the people in a row below.
 - On slow internet the bitrate goes down first, then the size of the picture. Sound goes on when video is not possible any more.
 - All video goes through the server, so it needs good internet: for each person up to about 15 Mbit/s in and 25 Mbit/s out.
+- Calls are end-to-end encrypted: the browsers lock video and sound for each other, and the server cannot open them. It still knows who is in a call, when, how loud they are, and their reactions. The keys go through the server too, locked. To be sure that it does not cheat, compare the security code in the smiley menu.
 - Two minutes after everyone has left, a link is free for anyone.
 - Recent calls are saved only in the browser.
 - One person can try at most 30 links in a minute, so guessing a code takes very long.

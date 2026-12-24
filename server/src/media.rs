@@ -2,8 +2,8 @@
 //!
 //! With two people, everyone sends one video, and we tell them how many bits the other can receive.
 //! With more people, everyone sends up to three sizes ("layers"), and each viewer gets the ones that
-//! suit their page and their internet. Nothing is decoded here, so this needs little memory and
-//! processor time.
+//! suit their page and their internet. The browsers lock everything for each other (web/lock.js), and we
+//! cannot open it. We see only which frames are whole pictures, how big they are, and how loud someone is.
 //!
 //! In every browser the other people have a "slot": one line for sound and one for video,
 //! which are there from the start. So nothing has to be arranged again when someone joins.
@@ -67,6 +67,7 @@ pub enum Command {
     Enter { room: String, entry: Entry },
     State { connection: u64, state: Sending },
     React { connection: u64, emoji: &'static str },
+    Secret { from: u64, to: u64, data: String },
     Leave { connection: u64 },
 }
 
@@ -126,6 +127,7 @@ struct Member {
     person: Person,
     room: String,
     state: Sending,
+    key: String,
     rtc: Rtc,
     wake: Instant,
     reacted: Option<Instant>,
@@ -272,11 +274,16 @@ impl Media {
                 self.settle(&room);
             }
             Command::React { connection, emoji } => self.react(connection, emoji),
+            Command::Secret { from, to, data } => {
+                if self.viewers(from).contains(&to) {
+                    self.members[&to].person.tell(Tell::Secret { from, data });
+                }
+            }
             Command::Leave { connection } => self.leave(connection),
         }
     }
 
-    fn enter(&mut self, room: String, Entry { person, offer, state }: Entry) {
+    fn enter(&mut self, room: String, Entry { person, offer, state, key }: Entry) {
         let now = Instant::now();
         let mut config = Rtc::builder()
             .set_ice_lite(true)
@@ -303,6 +310,7 @@ impl Media {
             person,
             room: room.clone(),
             state,
+            key,
             rtc,
             wake: now,
             reacted: None,
@@ -492,8 +500,12 @@ impl Media {
                 slot.layer = Some(layer);
                 slot.video_clock.change_source(data.time, data.network_time);
             }
-            let Some(writer) = slot.video.and_then(|mid| viewer.rtc.writer(mid)) else { continue };
+            let Some(mut writer) = slot.video.and_then(|mid| viewer.rtc.writer(mid)) else { continue };
             let Some(pt) = writer.match_params(data.params) else { continue };
+            // Phones send the picture as the camera sees it, and say how to turn it.
+            if let Some(direction) = data.ext_vals.video_orientation {
+                writer = writer.video_orientation(direction);
+            }
             let time = slot.video_clock.time(data.time, data.network_time);
             let _ = writer.write(pt, data.network_time, time, data.data.clone());
             viewer.wake = data.network_time;
@@ -526,6 +538,7 @@ impl Media {
         struct Source {
             id: u64,
             name: String,
+            key: String,
             state: Sending,
             loudness: f32,
             live: [bool; 3],
@@ -536,6 +549,7 @@ impl Media {
             sources.push(Source {
                 id: *id,
                 name: member.person.name.clone(),
+                key: member.key.clone(),
                 state: member.state,
                 loudness: member.loudness,
                 live: member.layers.map(|layer| layer.is_live()),
@@ -642,7 +656,7 @@ impl Media {
                 .filter_map(|source| {
                     let slot = slot_of(source.id)?;
                     let paused = viewer.slots[slot].paused;
-                    Some(Other { slot, name: source.name.clone(), paused, state: source.state })
+                    Some(Other { slot, id: source.id, key: source.key.clone(), name: source.name.clone(), paused, state: source.state })
                 })
                 .collect();
             let tell = Tell::People { people, main: viewer.main.and_then(slot_of) };

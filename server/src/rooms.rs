@@ -13,6 +13,8 @@ use tokio::sync::mpsc::UnboundedSender;
 
 pub const MAX_PEOPLE: usize = 8;
 const MAX_SDP: usize = 100_000;
+/// Keys for the end-to-end encryption are short.
+pub const MAX_KEY: usize = 200;
 /// How often one person may open a link in a minute. This stops people from guessing codes.
 const MAX_TRIES: u32 = 30;
 /// How long a code stays with its people after all of them have lost their connection.
@@ -24,11 +26,13 @@ const KEEP_ROOM: Duration = Duration::from_secs(120);
 pub enum Ask {
     /// Tell me who is inside.
     Watch { room: String },
-    Enter { room: String, how: How, offer: String, state: Sending },
+    Enter { room: String, how: How, offer: String, state: Sending, key: String },
     State { state: Sending },
     /// Let someone in, or not.
     Allow { id: u64, yes: bool },
     React { emoji: String },
+    /// A key for one other person. It is locked, so we cannot read it.
+    Secret { to: u64, data: String },
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -80,6 +84,7 @@ pub enum Tell {
     /// Which sizes of your video somebody watches.
     Layers { on: Vec<(&'static str, u64)> },
     Reaction { slot: usize, emoji: &'static str },
+    Secret { from: u64, data: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -91,6 +96,9 @@ pub struct Knock {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Other {
     pub slot: usize,
+    pub id: u64,
+    /// Their public key, for the end-to-end encryption.
+    pub key: String,
     pub name: String,
     /// The internet of the viewer is too slow for this video now.
     pub paused: bool,
@@ -119,6 +127,7 @@ pub struct Entry {
     pub person: Person,
     pub offer: String,
     pub state: Sending,
+    pub key: String,
 }
 
 #[derive(Default)]
@@ -215,7 +224,7 @@ impl Rooms {
     /// Returns the entry when the person is inside now.
     pub fn enter(&mut self, entry: Entry, code: String, how: How) -> Option<Option<Entry>> {
         let person = &entry.person;
-        if entry.offer.len() > MAX_SDP {
+        if entry.offer.len() > MAX_SDP || entry.key.len() > MAX_KEY {
             return None;
         }
         if !self.check(person, &code)? {
@@ -321,7 +330,7 @@ mod tests {
 
         fn enter(&mut self, rooms: &mut Rooms, how: How) -> Tell {
             let state = Sending { muted: false, picture: Picture::Camera };
-            let entry = Entry { person: self.0.clone(), offer: "offer".into(), state };
+            let entry = Entry { person: self.0.clone(), offer: "offer".into(), state, key: "key".into() };
             rooms.enter(entry, "AbX4".into(), how).unwrap();
             self.heard().remove(0)
         }

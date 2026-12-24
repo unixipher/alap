@@ -27,7 +27,7 @@ use axum::{
 };
 use login::Login;
 use media::Command;
-use rooms::{Ask, Entry, Person, Rooms, Tell, is_code};
+use rooms::{Ask, Entry, MAX_KEY, Person, Rooms, Tell, is_code};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::{
@@ -181,8 +181,8 @@ async fn send(socket: &mut WebSocket, tell: &Tell) -> Option<()> {
 fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
     match ask {
         Ask::Watch { room } => app.rooms.lock().unwrap().watch(person, room)?,
-        Ask::Enter { room, how, offer, state } => {
-            let entry = Entry { person: person.clone(), offer, state };
+        Ask::Enter { room, how, offer, state, key } => {
+            let entry = Entry { person: person.clone(), offer, state, key };
             if let Some(entry) = app.rooms.lock().unwrap().enter(entry, room.clone(), how)? {
                 app.media.send(Command::Enter { room, entry }).ok()?;
             }
@@ -196,6 +196,10 @@ fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
             let emoji = REACTIONS.into_iter().find(|known| *known == emoji)?;
             app.media.send(Command::React { connection: person.connection, emoji }).ok()?;
         }
+        Ask::Secret { to, data } if data.len() <= MAX_KEY => {
+            app.media.send(Command::Secret { from: person.connection, to, data }).ok()?;
+        }
+        Ask::Secret { .. } => return None,
         Ask::State { state } => app.media.send(Command::State { connection: person.connection, state }).ok()?,
     }
     Some(())

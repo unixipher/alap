@@ -61,7 +61,7 @@ const NO = {
 };
 
 // Goes into a room. `how` is "new" for a new code, "join" for someone's link, or "back" after a reload.
-// `hear` has: wait(), entered(), knocks(people), answer(sdp), people(people, main), layers(names), reaction(slot, emoji), out(reason)
+// `hear` has: wait(), entered(), knocks(people), answer(sdp), people(people, main), layers(names), reaction(slot, emoji), code(text), out(reason)
 export function enterRoom(room, name, how, call, hear) {
   return new Promise((done, fail) => {
     let inside = false;
@@ -74,7 +74,7 @@ export function enterRoom(room, name, how, call, hear) {
     const timer = setTimeout(() => stop("Could not reach the server. Please try again."), 12_000);
     const answers = {};
     for (const [type, text] of Object.entries(NO)) answers[type] = () => stop(text, type === "taken");
-    const mine = line(name, async () => ({ type: "enter", room, how, offer: await call.offer(), state: call.state }), {
+    const mine = line(name, async () => ({ type: "enter", room, how, offer: await call.offer(), state: call.state, key: call.lock.publicKey }), {
       ...answers,
       wait() {
         clearTimeout(timer);
@@ -90,8 +90,12 @@ export function enterRoom(room, name, how, call, hear) {
       },
       knocks: ({ people }) => hear.knocks(people),
       answer: ({ sdp }) => hear.answer(sdp),
-      people: ({ people, main }) => hear.people(people, main),
+      people({ people, main }) {
+        call.lock.setPeople(people).then(() => hear.code(call.lock.code));
+        hear.people(people, main);
+      },
       layers: ({ on }) => hear.layers(on),
+      secret: ({ from, data }) => call.lock.receive(from, data),
       reaction: ({ slot, emoji }) => hear.reaction(slot, emoji),
     });
     // The person may leave before anyone let them in.
