@@ -336,3 +336,47 @@ mod tests {
     fn knocks(people: &[(u64, &str)]) -> Tell {
         Tell::Knocks { people: people.iter().map(|(id, name)| Knock { id: *id, name: name.to_string() }).collect() }
     }
+
+    #[test]
+    fn the_host_lets_people_in() {
+        let mut rooms = Rooms::default();
+        let (mut asha, mut ravi, mut mina) = (Page::new(1, "asha"), Page::new(2, "ravi"), Page::new(3, "mina"));
+        assert_eq!(ravi.enter(&mut rooms, How::Join), Tell::Gone);
+        assert_eq!(asha.enter(&mut rooms, How::New), Tell::Entered);
+        assert_eq!(ravi.enter(&mut rooms, How::Join), Tell::Wait);
+        // Saying "I was inside" does not help someone who was never let in.
+        assert_eq!(mina.enter(&mut rooms, How::Back), Tell::Wait);
+        assert_eq!(asha.heard().pop(), Some(knocks(&[(2, "RAVI"), (3, "MINA")])));
+
+        // Nobody can let themselves in.
+        assert!(rooms.allow(&ravi.0, 2, true).unwrap().is_none());
+        let (room, entry) = rooms.allow(&asha.0, 2, true).unwrap().unwrap();
+        assert_eq!((room.as_str(), entry.person.connection), ("AbX4", 2));
+        assert_eq!(ravi.heard(), [Tell::Entered, knocks(&[])]);
+        assert!(rooms.allow(&ravi.0, 3, true).unwrap().is_none());
+        assert!(rooms.allow(&asha.0, 3, false).unwrap().is_none());
+        assert_eq!(mina.heard(), [Tell::Declined]);
+
+        // Ravi comes back without asking. When Asha leaves, he is the one who lets people in.
+        rooms.leave(2);
+        assert_eq!(enter(&mut rooms, 4, "ravi", How::Back), Tell::Entered);
+        assert_eq!(mina.enter(&mut rooms, How::Join), Tell::Wait);
+        rooms.leave(1);
+        rooms.leave(4);
+        assert_eq!(mina.heard(), [Tell::Gone]);
+        rooms.leave(3);
+        assert!(rooms.places.is_empty());
+
+        // For a while the code belongs to the people who were inside, whoever comes back first.
+        assert_eq!(enter(&mut rooms, 5, "mina", How::New), Tell::Taken);
+        assert_eq!(enter(&mut rooms, 6, "mina", How::Back), Tell::Gone);
+        assert_eq!(enter(&mut rooms, 7, "ravi", How::Back), Tell::Entered);
+        assert_eq!(enter(&mut rooms, 8, "asha", How::Back), Tell::Entered);
+        assert_eq!(rooms.rooms["AbX4"].host().unwrap().user, "asha");
+
+        rooms.leave(7);
+        rooms.leave(8);
+        rooms.rooms.get_mut("AbX4").unwrap().empty_since = Instant::now().checked_sub(KEEP_ROOM);
+        rooms.clean_up();
+        assert!(rooms.rooms.is_empty());
+    }
