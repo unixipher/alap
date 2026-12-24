@@ -480,3 +480,18 @@ impl Media {
             viewer.wake = data.network_time;
         }
     }
+
+    /// A keyframe is a whole picture. A viewer can start only with one of these.
+    fn ask_keyframe(&mut self, id: u64, layer: usize) {
+        let Some(member) = self.members.get_mut(&id) else { return };
+        let asked = &mut member.layers[layer].keyframe_asked;
+        if asked.is_some_and(|asked| asked.elapsed() < KEYFRAME_EVERY) {
+            return;
+        }
+        *asked = Some(Instant::now());
+        let (line, rid) = if layer == 2 { (0, None) } else { (1, Some(LAYERS[layer].into())) };
+        if let Some(mut writer) = member.video_in[line].and_then(|mid| member.rtc.writer(mid)) {
+            let _ = writer.request_keyframe(rid, KeyframeRequestKind::Pli);
+            member.wake = Instant::now();
+        }
+    }
