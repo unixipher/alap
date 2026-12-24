@@ -298,3 +298,41 @@ impl Rooms {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+    struct Page(Person, UnboundedReceiver<Tell>);
+
+    impl Page {
+        fn new(connection: u64, user: &str) -> Self {
+            let (line, heard) = unbounded_channel();
+            Page(Person { connection, user: user.into(), name: user.to_uppercase(), line }, heard)
+        }
+
+        /// Everything the server said since the last time
+        fn heard(&mut self) -> Vec<Tell> {
+            std::iter::from_fn(|| self.1.try_recv().ok()).collect()
+        }
+
+        fn enter(&mut self, rooms: &mut Rooms, how: How) -> Tell {
+            let state = Sending { muted: false, picture: Picture::Camera };
+            let entry = Entry { person: self.0.clone(), offer: "offer".into(), state };
+            rooms.enter(entry, "AbX4".into(), how).unwrap();
+            self.heard().remove(0)
+        }
+    }
+
+    fn enter(rooms: &mut Rooms, connection: u64, user: &str, how: How) -> Tell {
+        Page::new(connection, user).enter(rooms, how)
+    }
+
+    fn inside(names: &[&str]) -> Tell {
+        Tell::Inside { names: names.iter().map(|name| name.to_string()).collect() }
+    }
+
+    fn knocks(people: &[(u64, &str)]) -> Tell {
+        Tell::Knocks { people: people.iter().map(|(id, name)| Knock { id: *id, name: name.to_string() }).collect() }
+    }
