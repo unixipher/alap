@@ -394,3 +394,36 @@ mod tests {
         assert_eq!(ravi.heard(), [knocks(&[(3, "MINA")])]);
         assert!(rooms.allow(&ravi.0, 3, true).unwrap().is_some());
     }
+
+    #[test]
+    fn codes_and_places_are_limited() {
+        let mut rooms = Rooms::default();
+        let mut early = Page::new(20, "ravi");
+        rooms.watch(&early.0, "AbX4".into()).unwrap();
+        let mut asha = Page::new(1, "asha");
+        asha.enter(&mut rooms, How::New);
+        assert_eq!(early.heard(), [inside(&[]), inside(&["ASHA"])]);
+        assert_eq!(enter(&mut rooms, 2, "mina", How::New), Tell::Taken);
+        let last = MAX_PEOPLE as u64 + 2; // one more than there is room for
+        for connection in 3..=last {
+            assert_eq!(enter(&mut rooms, connection, &format!("guest {connection}"), How::Join), Tell::Wait);
+        }
+        for connection in 3..last {
+            assert!(rooms.allow(&asha.0, connection, true).unwrap().is_some());
+        }
+        assert!(rooms.allow(&asha.0, last, true).unwrap().is_none());
+        assert_eq!(enter(&mut rooms, 30, "mina", How::Join), Tell::Full);
+        assert!(rooms.watch(&Page::new(31, "mina").0, "AbX45".into()).is_none());
+    }
+
+    #[test]
+    fn guessing_codes_is_slow() {
+        let mut rooms = Rooms::default();
+        for n in 0..u64::from(MAX_TRIES) {
+            assert_eq!(enter(&mut rooms, n, "mina", How::Join), Tell::Gone);
+        }
+        assert_eq!(enter(&mut rooms, 99, "mina", How::Join), Tell::Busy);
+        rooms.clean_up();
+        assert_eq!(enter(&mut rooms, 100, "mina", How::Join), Tell::Gone);
+    }
+}
