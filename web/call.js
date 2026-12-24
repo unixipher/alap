@@ -123,3 +123,51 @@ export class Call {
     this.peer?.close();
     this.peer = null;
   }
+
+  // The server says which sizes somebody watches, and how many bits each may use: [["f", 4000000]]
+  setLayers(wanted) {
+    this.wanted = wanted;
+    return this.fit();
+  }
+
+  // Sends what your internet can carry. Fewer bits come first, then a smaller picture, and sound comes last.
+  // Browsers refuse two changes at the same time, so they wait for each other.
+  fit() {
+    const { peer } = this;
+    this.changing = Promise.all([this.answered, this.changing?.catch(() => {})]).then(async () => {
+      if (!peer || peer !== this.peer) return;
+      const stats = [...(await peer.getStats()).values()];
+      const path = stats.find((s) => s.type === "candidate-pair" && s.nominated && s.availableOutgoingBitrate);
+      if (peer !== this.peer) return;
+      const rate = path?.availableOutgoingBitrate ?? Infinity;
+      await this.fitVideo(peer.connectionState === "connected" ? rate : Infinity);
+      const weak = rate < WEAK;
+      const settings = this.soundLine.sender.getParameters();
+      if (settings.encodings?.length && weak !== this.weak) {
+        settings.encodings[0].maxBitrate = weak ? WEAK_SOUND_RATE : SOUND_RATE;
+        await this.soundLine.sender.setParameters(settings);
+        this.weak = weak;
+      }
+    });
+    return this.changing;
+  }
+
+  // The browser learns the real speed only by sending. So try a bigger size for a moment, and measure then.
+  trust(size) {
+    if (size) this.size = size;
+    this.trying = true;
+    this.until = performance.now() + TRY;
+  }
+
+  sizeNow(rate) {
+    const now = performance.now();
+    if (now < this.until) return this.size;
+    const size = sizeFor(rate, this.size);
+    if (this.trying) {
+      this.trying = false;
+      this.patience = size < this.size ? Math.min(this.patience * 2, 60_000) : PATIENCE;
+    }
+    if (size === 2 || now < this.until + this.patience) return size;
+    this.trust(size + 1);
+    return this.size;
+  }
