@@ -409,3 +409,127 @@ function arrange() {
   });
 }
 tall.onchange = arrange;
+
+async function openCall(name) {
+  const stream = await openCamera();
+  lost = 0;
+  worked = false;
+  lastNames = [];
+  const mine = (call = new Call(stream, {
+    track(number, track) {
+      const { element, stream } = slots[number];
+      for (const old of stream.getTracks()) if (old.kind === track.kind) stream.removeTrack(old);
+      stream.addTrack(track);
+      element.querySelector("video").srcObject = stream;
+    },
+    connected() {
+      worked = true;
+      if (since) $("status").textContent = "On the call";
+    },
+    lost() {
+      if (!worked && ++lost > 3) {
+        leave();
+        goHome();
+        return say("Could not connect. This network may block video calls.");
+      }
+      $("status").textContent = "Reconnecting...";
+      stayAwake();
+      room?.restart();
+    },
+    changed() {
+      room?.send({ type: "state", state: mine.state });
+      drawButtons();
+    },
+  }));
+  setState("connecting");
+  setPerson(name ?? me.name, name ? "Connecting..." : "Your camera", name ? null : me.photo);
+  showLink(false);
+  $("open-link").hidden = true;
+  $("ask-text").textContent = `${name ?? "Someone"} will let you in soon.`;
+  $("link").textContent = "";
+  drawKnocks([]);
+  drawButtons();
+  show("call");
+  navigator.wakeLock?.request("screen").then((lock) => (mine.over ? lock.release() : (awake = lock)), () => {});
+  return mine;
+}
+
+// Stops everything and frees the memory.
+function leave() {
+  call?.stopAsking?.();
+  call?.end();
+  room?.close();
+  stopWatching?.();
+  awake?.release();
+  call = room = stopWatching = awake = null;
+  $("mine").srcObject = null;
+  for (const { element, stream } of slots) {
+    element.querySelector("video").srcObject = null;
+    stream.getTracks().forEach((track) => stream.removeTrack(track));
+  }
+  document.title = "alap";
+  clearInterval(clock);
+  since = 0;
+}
+
+$("end").onclick = () => {
+  if (!call) return;
+  leave();
+  delete sessionStorage.room;
+  goHome();
+  say("Call ended");
+};
+addEventListener("pagehide", () => leave());
+
+function drawButtons() {
+  if (!call) return;
+  const { muted, camera, screen } = call;
+  icon($("mic"), muted ? "mic-off" : "mic", muted ? "Unmute" : "Mute", muted);
+  icon($("camera"), camera ? "video" : "video-off", camera ? "Turn camera off" : "Turn camera on", !camera);
+  $("you").classList.toggle("muted", muted);
+  $("you").classList.toggle("screen", Boolean(screen));
+  $("you").classList.toggle("off", !screen && !camera);
+  $("sharing").hidden = !screen;
+  $("share").hidden = Boolean(screen) || !navigator.mediaDevices.getDisplayMedia; // phones cannot share
+  const picture = screen ?? camera;
+  const mine = $("mine");
+  mine.classList.toggle("mirror", !screen);
+  if (mine.srcObject?.getVideoTracks()[0] !== picture) mine.srcObject = picture ? new MediaStream([picture]) : null;
+}
+
+whenPressed($("mic"), () => (call.muted = !call.muted));
+whenPressed($("camera"), () => call.setCamera(!call.camera));
+whenPressed($("share"), () => call.startSharing());
+whenPressed($("unshare"), () => call.stopSharing());
+
+// The buttons fade away when nothing moves.
+let idle = 0;
+function stayAwake() {
+  $("call").classList.remove("still");
+  clearTimeout(idle);
+  idle = setTimeout(() => $("call").classList.add("still"), 3500);
+}
+for (const event of ["pointermove", "pointerdown", "keydown"]) $("call").addEventListener(event, stayAwake);
+
+// ---------- start ----------
+
+account.onUser((user) => {
+  me = user;
+  $("me").hidden = !me;
+  if (!me) {
+    leave();
+    $("login-text").textContent = roomInLink()
+      ? "You are invited to a video call. Log in to join."
+      : "Start a call, send the link, and talk. Nothing to install.";
+    return show("login");
+  }
+  for (const id of ["me", "account-photo"]) paint($(id), me.name, me.photo);
+  paint($("my-photo"), me.name);
+  $("account-name").textContent = me.name;
+  $("account-email").textContent = me.email;
+  say("");
+  openFirstPage();
+}).catch((error) => {
+  show("login");
+  explain(error);
+});
