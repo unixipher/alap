@@ -250,3 +250,24 @@ impl Rooms {
         room.put_inside(person);
         Some(Some(entry))
     }
+
+    /// The host lets someone in, or not. Returns the room and the entry of a person who is inside now.
+    pub fn allow(&mut self, host: &Person, id: u64, yes: bool) -> Option<Option<(String, Entry)>> {
+        let code = self.places.get(&host.connection)?;
+        let room = self.rooms.get_mut(code)?;
+        if room.host()?.connection != host.connection {
+            return Some(None); // the owner may have come back a moment ago
+        }
+        let Some(place) = room.knocking.iter().position(|entry| entry.person.connection == id) else {
+            return Some(None); // they did not wait
+        };
+        let entry = room.knocking.remove(place);
+        if yes && room.inside.len() < MAX_PEOPLE {
+            room.put_inside(&entry.person);
+            return Some(Some((code.clone(), entry)));
+        }
+        entry.person.tell(if yes { Tell::Full } else { Tell::Declined });
+        room.tell_knocks();
+        self.places.remove(&id);
+        Some(None)
+    }
