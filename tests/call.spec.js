@@ -87,3 +87,76 @@ test("start, let someone in, talk, leave and come back", async ({ context }) => 
   await button(ravi, "Join the call").click();
   await Promise.all([videoMoves(main(asha)), videoMoves(main(ravi))]);
 });
+
+test("three, four and five people", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  const mina = await join(context, asha, link, "Mina Roy");
+  // With three, the two others are side by side in full height, and you are small on top of the right one.
+  const boxes = async (page) => {
+    await expect(page.locator(".person:visible")).toHaveCount(3);
+    const you = await page.locator("#you").boundingBox();
+    const [left, right] = await Promise.all([0, 1].map((n) => page.locator(".person:visible:not(#you)").nth(n).boundingBox()));
+    return left.x < right.x ? { you, left, right } : { you, left: right, right: left };
+  };
+  const { you, left, right } = await boxes(asha);
+  expect(Math.round(left.width)).toBe(Math.round(right.width));
+  expect(left.y).toBe(right.y);
+  expect(left.height).toBeGreaterThan(500);
+  expect(you.x).toBeGreaterThan(right.x);
+  expect(you.width).toBeLessThan(right.width);
+  const tara = await join(context, asha, link, "Tara Dey");
+  const all = { "Asha Sen": asha, "Ravi Das": ravi, "Mina Roy": mina, "Tara Dey": tara };
+  await Promise.all(Object.values(all).map(async (page) => {
+    await expect(page.getByText("4 people on the call")).toBeVisible();
+    const videos = page.locator(".person:visible:not(#you) video");
+    await expect(videos).toHaveCount(3);
+    await Promise.all([0, 1, 2].map((n) => videoMoves(videos.nth(n))));
+  }));
+  // Everyone has the same size on the page, and gets a sharp picture
+  const sizes = await asha.locator(".person:visible").evaluateAll((all) =>
+    all.map((e) => `${Math.round(e.offsetWidth)}x${Math.round(e.offsetHeight)}`));
+  expect(sizes).toHaveLength(4);
+  expect(new Set(sizes).size).toBe(1);
+  for (const n of [0, 1, 2]) {
+    const video = asha.locator(".person:visible:not(#you) video").nth(n);
+    await expect.poll(() => video.evaluate((v) => v.videoWidth)).toBeGreaterThanOrEqual(960);
+  }
+
+  // The person who started leaves, and the others go on
+  await button(asha, "End call").click();
+  await expect(ravi.getByText("3 people on the call")).toBeVisible();
+  await videoMoves(main(ravi));
+  await join(context, ravi, link, "Nila Bose");
+  await join(context, ravi, link, "Uma Pal");
+  await expect(ravi.getByText("5 people on the call")).toBeVisible();
+  await expect(ravi.locator(".person:visible")).toHaveCount(5);
+});
+
+test("a shared screen becomes the big picture for everyone", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  const mina = await join(context, asha, link, "Mina Roy");
+  // Tests have no real screen, so a drawing takes its place.
+  await mina.evaluate(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 1280, height: 960 });
+    const draw = canvas.getContext("2d");
+    let x = 0;
+    setInterval(() => { draw.fillStyle = `hsl(${x++} 80% 50%)`; draw.fillRect(0, 0, 1280, 960); }, 16);
+    navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(60);
+  });
+  await button(mina, "Share your screen").click();
+  await expect(mina.getByText("Sharing your screen")).toBeVisible();
+  const shape = (page) => main(page).evaluate((v) => (v.videoWidth / v.videoHeight).toFixed(2));
+  for (const page of [asha, ravi]) {
+    await expect(page.locator(".person.main.screen")).toBeVisible();
+    await expect.poll(() => shape(page)).toBe("1.33");
+    await expect(page.locator("#call")).toHaveAttribute("data-view", "strip");
+    // The window has the shape of the screen.
+    await expect.poll(() => page.locator(".person.main").evaluate((e) => (e.offsetWidth / e.offsetHeight).toFixed(1))).toBe("1.3");
+  }
+  await button(mina, "Stop sharing").click();
+  await expect(asha.locator("#call")).toHaveAttribute("data-view", "grid");
+  await expect.poll(() => shape(asha)).toBe("1.78");
+  await videoMoves(main(asha));
+});
