@@ -56,3 +56,70 @@ export class Call {
     this.screen = null;
     this.peer = null;
   }
+
+  // ---------- connection ----------
+
+  // Starts a fresh connection. Returns what to send to the server.
+  async offer() {
+    this.disconnect();
+    const peer = (this.peer = new RTCPeerConnection());
+    this.changing = null;
+    this.wanted = [];
+    this.size = 2;
+    this.top = -1; // the biggest size that somebody watches
+    this.trust(0);
+    this.patience = PATIENCE;
+    this.weak = false;
+    this.answered = new Promise((done) => (this.setAnswered = done));
+    this.soundLine = peer.addTransceiver(this.sound, {
+      direction: "sendonly",
+      sendEncodings: [{ maxBitrate: SOUND_RATE, priority: "high", networkPriority: "high" }],
+    });
+    const { rid, ...full } = settingsOf(SIZES[2]);
+    this.full = { sender: peer.addTransceiver("video", { direction: "sendonly", sendEncodings: [full] }).sender };
+    this.small = { sender: peer.addTransceiver("video", { direction: "sendonly", sendEncodings: SIZES.slice(0, 2).map(settingsOf) }).sender };
+    const slots = new Map();
+    for (const kind of ["audio", "video"]) {
+      for (let slot = 0; slot < SLOTS; slot++) slots.set(peer.addTransceiver(kind, { direction: "recvonly" }), slot);
+    }
+    preferHardwareVideo(peer);
+
+    peer.ontrack = ({ transceiver, track }) => this.on.track(slots.get(transceiver), track);
+    peer.onconnectionstatechange = () => {
+      if (peer !== this.peer) return;
+      if (peer.connectionState === "connected") {
+        clearTimeout(this.timer);
+        clearInterval(this.fitting);
+        this.fitting = setInterval(() => this.fit().catch((error) => console.warn(error)), 1500);
+        this.on.connected();
+      } else if (peer.connectionState === "disconnected") {
+        this.loseAfter(LOST_LIMIT);
+      } else if (peer.connectionState === "failed") {
+        this.loseAfter(0);
+      }
+    };
+    await peer.setLocalDescription();
+    return peer.localDescription.sdp;
+  }
+
+  async accept(sdp) {
+    if (this.peer?.signalingState !== "have-local-offer") return;
+    this.loseAfter(CONNECT_LIMIT);
+    await this.peer.setRemoteDescription({ type: "answer", sdp });
+    this.setAnswered();
+  }
+
+  loseAfter(time) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.disconnect();
+      this.on.lost();
+    }, time);
+  }
+
+  disconnect() {
+    clearTimeout(this.timer);
+    clearInterval(this.fitting);
+    this.peer?.close();
+    this.peer = null;
+  }
