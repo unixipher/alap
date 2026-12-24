@@ -84,3 +84,43 @@
   <span class="caption">Join the call</span>
   <p class="message" role="alert"></p>
 </main>
+
+<main id="call" data-state="waiting" data-others="0" data-view="one">
+  <section class="person" id="you">
+    <video id="mine" autoplay playsinline muted></video>
+    <span class="avatar" id="my-photo"></span>
+    <span class="pill">You</span>
+    <span class="badge"><svg><use href="#i-mic-off"/></svg></span>
+  </section>
+
+  <div class="middle" id="asking">
+    <div class="panel">
+      <h1>Asking to join</h1>
+      <p class="lead" id="ask-text" role="status"></p>
+    </div>
+  </div>
+
+  <div class="top">
+    <div class="pill" id="time"><span class="dot"></span><span id="clock"></span></div>
+    <button class="circle" id="open-link" aria-label="Show the link"><svg><use href="#i-link"/></svg></button>
+    <div class="pill" id="sharing" hidden>Sharing your screen <button class="circle small stop" id="unshare" aria-label="Stop sharing"><svg><use href="#i-stop"/></svg></button></div>
+  </div>
+  <div id="corner">
+    <div class="pill" id="link-bar">
+      <span id="link"></span>
+      <button class="circle main" id="copy" aria-label="Copy the link"><svg><use href="#i-copy"/></svg></button>
+      <button class="circle" id="send" aria-label="Send the link"><svg><use href="#i-send"/></svg></button>
+      <button class="circle" id="close-link" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div id="knocks" role="alert"></div>
+  </div>
+
+  <div class="pill bar">
+    <span class="avatar" id="bar-photo"></span>
+    <div class="who"><span class="quiet" id="status" role="status"></span><strong id="name"></strong></div>
+    <button class="circle" id="mic" aria-label="Mute"><svg><use href="#i-mic"/></svg></button>
+    <button class="circle" id="camera" aria-label="Turn camera off"><svg><use href="#i-video"/></svg></button>
+    <button class="circle" id="share" aria-label="Share your screen"><svg><use href="#i-screen"/></svg></button>
+    <button class="circle stop" id="end" aria-label="End call"><svg><use href="#i-end"/></svg></button>
+  </div>
+</main>
