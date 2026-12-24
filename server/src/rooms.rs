@@ -158,3 +158,13 @@ impl Room {
             person.tell(Tell::Knocks { people: knocks.iter().map(knock).collect() });
         }
     }
+
+    fn put_inside(&mut self, person: &Person) {
+        self.empty_since = None;
+        self.allowed.insert(person.user.clone());
+        self.inside.push(person.clone());
+        person.tell(Tell::Entered);
+        self.tell_waiting();
+        self.tell_knocks();
+    }
+}
