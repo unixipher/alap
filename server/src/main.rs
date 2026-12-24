@@ -140,3 +140,22 @@ async fn connect(State(app): State<Arc<App>>, headers: HeaderMap, upgrade: WebSo
         let _ = app.media.send(Command::Leave { connection });
     })
 }
+
+/// The first message of every browser page.
+#[derive(Deserialize)]
+struct Hello {
+    token: String,
+    name: String,
+}
+
+async fn check(app: &App, token: &str, origin: &str) -> Option<String> {
+    if cfg!(feature = "test-login") {
+        return Some(token.to_string());
+    }
+    app.login.as_ref()?.check(token, origin).await
+}
+
+async fn send(socket: &mut WebSocket, tell: &Tell) -> Option<()> {
+    let text = serde_json::to_string(tell).ok()?;
+    socket.send(Message::Text(text.into())).await.ok()
+}
