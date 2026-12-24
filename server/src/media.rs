@@ -451,3 +451,32 @@ impl Media {
             viewer.wake = data.network_time; // there is something to send
         }
     }
+
+    fn video(&mut self, id: u64, data: MediaData) {
+        let layer = layer_of(data.rid); // the full size has no name
+        let Some(member) = self.members.get_mut(&id) else { return };
+        member.layers[layer].last = Some(data.network_time);
+        if !data.contiguous {
+            self.ask_keyframe(id, layer);
+        }
+
+        for viewer in self.viewers(id) {
+            let Some(viewer) = self.members.get_mut(&viewer) else { continue };
+            let Some(slot) = viewer.slots.iter_mut().find(|slot| slot.from == Some(id)) else { continue };
+            if slot.paused {
+                continue;
+            }
+            if slot.layer != Some(layer) {
+                if slot.want != layer || !data.is_keyframe() {
+                    continue;
+                }
+                slot.layer = Some(layer);
+                slot.video_clock.change_source(data.time, data.network_time);
+            }
+            let Some(writer) = slot.video.and_then(|mid| viewer.rtc.writer(mid)) else { continue };
+            let Some(pt) = writer.match_params(data.params) else { continue };
+            let time = slot.video_clock.time(data.time, data.network_time);
+            let _ = writer.write(pt, data.network_time, time, data.data.clone());
+            viewer.wake = data.network_time;
+        }
+    }
