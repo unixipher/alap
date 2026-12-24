@@ -13,6 +13,9 @@ const PAIR = { name: "ECDH", namedCurve: "P-256" };
 // The others need a moment to get a new key before we use it.
 const HANDOVER = 500;
 
+// Marks a chat message, so the server cannot pass one off as a key, or a key as a message.
+const CHAT = new TextEncoder().encode("alap chat");
+
 const IN_PAGE = "createEncodedStreams" in (window.RTCRtpSender?.prototype ?? {});
 export const canLock = () => (IN_PAGE || "RTCRtpScriptTransform" in window) && Boolean(crypto.subtle);
 export const CONNECTION = IN_PAGE ? { encodedInsertableStreams: true } : {};
@@ -28,6 +31,7 @@ export class Lock {
     this.number = 0;
     this.used = false; // somebody has our key
     this.code = "";
+    this.seen = new Set(); // chat messages that came, so the server cannot bring one twice
     this.work = this.start();
   }
 
@@ -144,6 +148,36 @@ export class Lock {
     const opened = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.subarray(0, 12) }, shared.in, all.subarray(12)));
     const key = await crypto.subtle.importKey("raw", opened.subarray(1), "AES-GCM", false, ["decrypt"]);
     this.tell({ key: { person: from, number: opened[0], key } });
+  }
+
+  // Locks a chat message for each of these people, given by their public keys. It goes to all of them, or fails.
+  chat(keys, message, send) {
+    const work = async () => {
+      const plain = new TextEncoder().encode(JSON.stringify(message));
+      const found = [...this.people].filter(([, { key }]) => keys.includes(key));
+      if (!found.length || found.length !== keys.length) throw new Error("Someone is not connected");
+      const all = await Promise.all(found.map(async ([id, { shared }]) => {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const locked = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: CHAT }, shared.out, plain);
+        return [id, btoa(Array.from(new Uint8Array([...iv, ...new Uint8Array(locked)]), (b) => String.fromCharCode(b)).join(""))];
+      }));
+      for (const [id, data] of all) send(id, data);
+    };
+    return new Promise((done, fail) => this.next(() => work().then(done, fail)));
+  }
+
+  // Calls `next` with a chat message that someone sent us.
+  openChat(from, data, next) {
+    return this.next(async () => {
+      const person = this.people.get(from);
+      if (!person) return;
+      const all = bytes(data);
+      const iv = all.subarray(0, 12);
+      const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: CHAT }, person.shared.in, all.subarray(12));
+      if (this.seen.has(text(iv))) return;
+      this.seen.add(text(iv));
+      next(JSON.parse(new TextDecoder().decode(opened)));
+    });
   }
 
   // The same 30 digits for everyone, when nobody has changed the keys on the way.

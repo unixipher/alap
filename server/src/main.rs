@@ -27,7 +27,7 @@ use axum::{
 };
 use login::Login;
 use media::Command;
-use rooms::{Ask, Entry, MAX_KEY, Person, Rooms, Tell, is_code};
+use rooms::{Ask, Entry, MAX_CHAT, MAX_KEY, Person, Rooms, Tell, is_code};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::{
@@ -39,6 +39,8 @@ use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 const PING_EVERY: Duration = Duration::from_secs(20);
 const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "👏", "🎉", "✋"];
 const SILENT_LIMIT: Duration = Duration::from_secs(50);
+/// How many chat messages a page may send between two pings. One to everyone in a full call counts as seven.
+const MAX_CHATS: u32 = 300;
 
 struct App {
     rooms: Mutex<Rooms>,
@@ -199,7 +201,10 @@ fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
         Ask::Secret { to, data } if data.len() <= MAX_KEY => {
             app.media.send(Command::Secret { from: person.connection, to, data }).ok()?;
         }
-        Ask::Secret { .. } => return None,
+        Ask::Chat { to, data } if data.len() <= MAX_CHAT => {
+            app.media.send(Command::Chat { from: person.connection, to, data }).ok()?;
+        }
+        Ask::Secret { .. } | Ask::Chat { .. } => return None,
         Ask::State { state } => app.media.send(Command::State { connection: person.connection, state }).ok()?,
     }
     Some(())
@@ -218,10 +223,12 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
 
     let mut ping = interval(PING_EVERY);
     let mut last_heard = Instant::now();
+    let mut chats = 0;
     loop {
         tokio::select! {
             tell = to_tell.recv() => send(&mut socket, &tell?).await?,
             _ = ping.tick() => {
+                chats = 0;
                 if last_heard.elapsed() > SILENT_LIMIT {
                     return None;
                 }
@@ -231,6 +238,10 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
                 last_heard = Instant::now();
                 if let Message::Text(text) = message?.ok()? {
                     let ask: Ask = serde_json::from_str(&text).ok()?;
+                    chats += u32::from(matches!(ask, Ask::Chat { .. }));
+                    if chats > MAX_CHATS {
+                        return None;
+                    }
                     answer(app, &person, ask)?;
                 }
             }

@@ -46,6 +46,8 @@
   <symbol id="i-flip" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.5L20 15.5M20 20v-4.5h-4.5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20.5a2.3 2.3 0 0 0 4 0"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.6L3 21l1.9-5.6A8.5 8.5 0 1 1 21 11.5Z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a9 9 0 1 0 11 11Z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
@@ -145,6 +147,7 @@
     <button class="circle" id="mic" aria-label="Mute"><svg><use href="#i-mic"/></svg></button>
     <button class="circle" id="camera" aria-label="Turn camera off"><svg><use href="#i-video"/></svg></button>
     <button class="circle" id="share" aria-label="Share your screen"><svg><use href="#i-screen"/></svg></button>
+    <button class="circle" id="open-chat" aria-label="Chat" aria-expanded="false" aria-controls="chat"><svg><use href="#i-chat"/></svg><span class="count" hidden></span></button>
     <button class="circle" id="more" aria-label="Reactions and more" aria-expanded="false" aria-controls="menu"><svg><use href="#i-smile"/></svg></button>
     <button class="circle stop" id="end" aria-label="End call"><svg><use href="#i-end"/></svg></button>
     <div id="menu" hidden>
@@ -171,6 +174,19 @@
   </div>
 </main>
 
+<aside id="chat" aria-label="Chat" hidden>
+  <div class="row"><h2>Chat</h2><button class="circle small" id="close-chat" aria-label="Close the chat"><svg><use href="#i-close"/></svg></button></div>
+  <ul id="messages" role="log" tabindex="0" aria-label="Messages"></ul>
+  <form id="chat-form">
+    <label class="pill" id="to-pill"><span class="quiet">To</span><select id="to" aria-label="Send to"></select><svg><use href="#i-down"/></svg></label>
+    <div id="writing">
+      <textarea id="words" rows="1" maxlength="2000" placeholder="Write a message" aria-label="Message" enterkeyhint="send"></textarea>
+      <button class="circle small main" id="send-words" aria-label="Send"><svg><use href="#i-arrow"/></svg></button>
+    </div>
+    <p class="quiet" id="chat-note" role="status"></p>
+  </form>
+</aside>
+
 <main class="page" id="away">
   <h1>Your call is in the <br><em>small window.</em></h1>
   <button class="circle huge main" id="return" aria-label="Bring the call back"><svg><use href="#i-video"/></svg></button>
@@ -192,6 +208,13 @@
     <span class="circle tint"><svg><use href="#i-history"/></svg></span>
     <div class="who"><strong></strong><span class="quiet"></span></div>
     <label class="link">Join again <button class="circle tint"><svg><use href="#i-video"/></svg></button></label>
+  </li>
+</template>
+
+<template id="message">
+  <li>
+    <div><strong></strong> <span class="whom"></span> <time></time></div>
+    <p></p>
   </li>
 </template>
 

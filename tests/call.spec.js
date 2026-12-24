@@ -865,3 +865,100 @@ test("dark mode follows the device until you choose, and stays", async ({ contex
   await expect(button(page, "Dark mode")).toHaveAttribute("aria-pressed", "false");
   expect(await theme(page)).toBe("light");
 });
+
+const write = async (page, text, to) => {
+  if (to) await page.getByLabel("Send to").selectOption({ label: to });
+  await page.getByLabel("Message", { exact: true }).fill(text);
+  await page.keyboard.press("Enter");
+};
+const messages = (page) => page.locator("#messages li");
+
+test("a chat message goes to everyone, or only to the person you choose", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  const passed = []; // everything the server brings to Lila
+  await cheat(lila, (message) => (passed.push(JSON.stringify(message)), message));
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await videoMoves(main(lila));
+  const omar = await join(context, asha, link, "Omar Ali");
+  await expect(asha.getByText("3 people on the call")).toBeVisible();
+
+  await button(asha, "Chat").click();
+  await write(asha, "Hello all, see https://example.com/a?b=1");
+  await expect(messages(asha)).toHaveText(/You\s+to everyone/);
+  for (const page of [lila, omar]) {
+    await button(page, "Chat, 1 new").click();
+    await expect(messages(page)).toHaveText(/Nora Sen\s+to everyone.*Hello all/s);
+    await expect(messages(page).getByRole("link")).toHaveAttribute("href", "https://example.com/a?b=1");
+  }
+
+  await write(asha, "Only for <b>Lila</b>", "Lila Sen");
+  await expect(messages(asha).nth(1)).toHaveText(/only to Lila Sen/);
+  await expect(messages(lila).nth(1)).toHaveText(/only to you.*Only for <b>Lila<\/b>/s);
+  await write(lila, "Thanks", "Nora Sen");
+  await expect(messages(asha).nth(2)).toHaveText(/Lila Sen\s+only to you.*Thanks/s);
+  await write(asha, "Bye all", "Everyone");
+  await expect(messages(omar)).toHaveCount(2); // he never got the private ones
+  await expect(omar.locator("#messages")).not.toContainText("Only for");
+
+  // The server could not read it
+  expect(passed.filter((text) => text.includes('"type":"chat"')).length).toBe(3);
+  expect(passed.join()).not.toContain("Hello all");
+
+  // When she leaves, a private message does not go to everyone instead
+  await asha.getByLabel("Send to").selectOption({ label: "Lila Sen" });
+  await button(lila, "End call").click();
+  await expect(asha.getByText("Lila Sen is not in the call any more.")).toBeVisible();
+  await expect(button(asha, "Send")).toBeDisabled();
+  await write(asha, "Too late");
+  await expect(messages(asha)).toHaveCount(4);
+
+  // Nothing stays for the next call
+  await button(asha, "End call").click();
+  await expect(asha.locator("#chat")).toBeHidden();
+  await expect(messages(asha)).toHaveCount(0);
+});
+
+test("a server cannot bring a chat message twice", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  await lila.routeWebSocket("**/ws", (line) => {
+    const server = line.connectToServer();
+    server.onMessage((text) => {
+      line.send(text);
+      if (JSON.parse(text).type === "chat") line.send(text);
+    });
+  });
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await videoMoves(main(asha));
+  await button(asha, "Chat").click();
+  await write(asha, "One");
+  await write(asha, "Two");
+  await expect(button(lila, "Chat, 2 new")).toBeVisible();
+  await expect(messages(lila)).toHaveCount(2);
+});
+
+test("the chat goes on after the line to the server breaks", async ({ context }) => {
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  await lila.addInitScript(() => {
+    const Real = WebSocket;
+    window.WebSocket = class extends Real { constructor(...all) { super(...all); window.line = this; } };
+  });
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await videoMoves(main(asha));
+  await button(asha, "Chat").click();
+  await write(asha, "Before", "Lila Sen");
+  await expect(messages(lila)).toHaveCount(1);
+  await lila.evaluate(() => window.line.close());
+  await expect(button(asha, "Send")).toBeDisabled();
+  await expect(button(asha, "Send")).toBeEnabled(); // Lila is back, and still chosen
+  await write(asha, "After");
+  await expect(messages(lila).nth(1)).toHaveText(/only to you.*After/s);
+});

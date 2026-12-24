@@ -8,6 +8,7 @@ const SERVER = `${location.protocol === "https:" ? "wss" : "ws"}://${location.ho
 function line(name, first, hear) {
   let socket;
   let closed = false;
+  let ready = false; // the server knows who we are, and where we want to be
   let wait = 500;
 
   async function connect() {
@@ -21,13 +22,17 @@ function line(name, first, hear) {
     const mine = (socket = new WebSocket(SERVER));
     const send = (message) => mine.readyState === WebSocket.OPEN && mine.send(JSON.stringify(message));
     mine.onopen = () => send({ token: proof ?? "", name });
-    mine.onclose = again;
+    mine.onclose = () => {
+      ready = false;
+      again();
+    };
     mine.onmessage = async ({ data }) => {
       const message = JSON.parse(data);
       if (closed) return;
       if (message.type !== "ready") return hear[message.type]?.(message);
       wait = 500;
       send(await first());
+      ready = mine.readyState === WebSocket.OPEN;
     };
   }
   function again() {
@@ -38,7 +43,12 @@ function line(name, first, hear) {
 
   connect();
   return {
-    send: (message) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(message)),
+    // Returns whether it is on its way.
+    send(message) {
+      if (!ready || socket.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify(message));
+      return true;
+    },
     restart: () => socket?.close(),
     close() { closed = true; socket?.close(); },
   };
@@ -61,7 +71,7 @@ const NO = {
 };
 
 // Goes into a room. `how` is "new" for a new code, "join" for someone's link, or "back" after a reload.
-// `hear` has: wait(), entered(), knocks(people), answer(sdp), people(people, main), layers(names), reaction(slot, emoji), code(text), out(reason)
+// `hear` has: wait(), entered(), knocks(people), answer(sdp), people(people, main), layers(names), reaction(slot, emoji), chat(from, message), code(text), out(reason)
 export function enterRoom(room, name, how, call, hear) {
   return new Promise((done, fail) => {
     let inside = false;
@@ -96,6 +106,7 @@ export function enterRoom(room, name, how, call, hear) {
       },
       layers: ({ on }) => hear.layers(on),
       secret: ({ from, data }) => call.lock.receive(from, data),
+      chat: ({ from, data }) => call.lock.openChat(from, data, (message) => hear.chat(from, message)),
       reaction: ({ slot, emoji }) => hear.reaction(slot, emoji),
     });
     // The person may leave before anyone let them in.

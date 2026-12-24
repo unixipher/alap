@@ -15,6 +15,8 @@ pub const MAX_PEOPLE: usize = 8;
 const MAX_SDP: usize = 100_000;
 /// Keys for the end-to-end encryption are short.
 pub const MAX_KEY: usize = 200;
+/// A locked chat message. The page allows 2000 letters.
+pub const MAX_CHAT: usize = 20_000;
 /// How often one person may open a link in a minute. This stops people from guessing codes.
 const MAX_TRIES: u32 = 30;
 /// How long a code stays with its people after all of them have lost their connection.
@@ -33,6 +35,8 @@ pub enum Ask {
     React { emoji: String },
     /// A key for one other person. It is locked, so we cannot read it.
     Secret { to: u64, data: String },
+    /// A chat message for one other person. It is locked too. A message to everyone comes once for each person.
+    Chat { to: u64, data: String },
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -91,6 +95,7 @@ pub enum Tell {
     Layers { on: Vec<(&'static str, u64)> },
     Reaction { slot: usize, emoji: &'static str },
     Secret { from: u64, data: String },
+    Chat { from: u64, data: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

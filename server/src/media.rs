@@ -68,6 +68,7 @@ pub enum Command {
     State { connection: u64, state: Sending },
     React { connection: u64, emoji: &'static str },
     Secret { from: u64, to: u64, data: String },
+    Chat { from: u64, to: u64, data: String },
     Leave { connection: u64 },
 }
 
@@ -277,6 +278,11 @@ impl Media {
             Command::Secret { from, to, data } => {
                 if self.viewers(from).contains(&to) {
                     self.members[&to].person.tell(Tell::Secret { from, data });
+                }
+            }
+            Command::Chat { from, to, data } => {
+                if self.viewers(from).contains(&to) {
+                    self.members[&to].person.tell(Tell::Chat { from, data });
                 }
             }
             Command::Leave { connection } => self.leave(connection),

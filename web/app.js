@@ -4,6 +4,7 @@
 
 import { canBlur } from "./blur.js";
 import { Call, openCamera, SLOTS } from "./call.js";
+import * as chat from "./chat.js";
 import * as account from "./login.js";
 import * as sound from "./sound.js";
 import * as rooms from "./rooms.js";
@@ -256,6 +257,10 @@ async function enter(id, how) {
           group.textContent = part;
           return [group, " "]; // the space is for copying
         })),
+        chat(from, message) {
+          stayAwake(); // shows the button with the number of new messages
+          chat.receive(from, message);
+        },
         reaction: (slot, emoji) => drawReaction(slots[slot].element, emoji),
         layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
         out(reason) {
@@ -411,6 +416,7 @@ function changeOf(people) {
 
 // The server says who is where, and who is on the big picture.
 function drawPeople(people, main) {
+  chat.setPeople(people);
   if (!people.length) {
     lastPeople = [];
     if (lastNames.length) {
@@ -538,6 +544,9 @@ async function openCall(name) {
       drawButtons();
     },
   }));
+  chat.start((keys, message) => mine.lock.chat(keys, message, (to, data) => {
+    if (!room?.send({ type: "chat", to, data })) throw new Error("No line to the server");
+  }));
   setState("connecting");
   setPerson(name ?? me.name, name ? "Connecting..." : "Your camera", name ? null : me.photo);
   showLink(false);
@@ -569,6 +578,7 @@ function leave() {
     stream.getTracks().forEach((track) => stream.removeTrack(track));
   }
   document.title = "Alap";
+  chat.end();
   clearInterval(clock);
   since = 0;
   toggleMenu(false);

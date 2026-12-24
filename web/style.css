@@ -14,6 +14,7 @@
   --gap: clamp(0.6rem, 2vw, 1.25rem);
   --round: clamp(1.75rem, 4vw, 3rem);
   --hover: 0.95;
+  --side: 0rem; /* the width of the chat */
   color-scheme: light;
 }
 [data-theme="dark"] {
@@ -174,7 +175,7 @@ header {
 #call {
   --row: clamp(5.5rem, 19vh, 11rem);
   position: fixed;
-  inset: 0;
+  inset: 0 var(--side) 0 0;
   gap: var(--gap);
   padding: var(--gap);
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
@@ -220,7 +221,7 @@ header {
 
 /* Someone shares their screen: it is big, with a row of small pictures below. */
 #call[data-view="strip"] { grid-template: minmax(0, 1fr) var(--row) / minmax(0, 1fr) repeat(var(--columns), auto) minmax(0, 1fr); }
-[data-view="strip"] .person:not(.main) { height: var(--row); width: min(var(--row) * 1.6, (100vw - (var(--columns) + 3) * var(--gap)) / var(--columns)); }
+[data-view="strip"] .person:not(.main) { height: var(--row); width: min(var(--row) * 1.6, (100vw - var(--side) - (var(--columns) + 3) * var(--gap)) / var(--columns)); }
 [data-view="strip"] .person:not(.main) .badge { inset: 0 0 1.4rem; width: 2.1rem; height: 2.1rem; }
 
 /* From three people on, everyone has the same size. */
@@ -308,6 +309,38 @@ header {
 .knock .avatar { width: 3.25rem; height: 3.25rem; }
 .knock strong { font-size: 1.1rem; }
 
+/* The chat, at the right of the call. On a small page it covers the call. */
+.chatting { --side: 23rem; }
+.chatting #away { margin-right: calc(var(--side) + var(--gap)); }
+#chat { position: fixed; inset: var(--gap) var(--gap) var(--gap) auto; z-index: 4; display: flex; flex-direction: column; width: calc(var(--side) - var(--gap)); padding: 1rem; border-radius: 2rem; background: var(--panel); }
+#chat > .row { padding-left: 0.4rem; }
+#messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.6rem; margin: 0.6rem 0; padding: 0; list-style: none; }
+#messages:empty::before { content: "Messages are end-to-end encrypted. They are gone when you leave the call."; margin: auto; padding: 0 1.5rem; color: var(--quiet); font-size: 0.95rem; text-align: center; text-wrap: balance; }
+#messages li { align-self: start; max-width: 90%; padding: 0.55rem 0.9rem 0.65rem; border-radius: 1.25rem; background: var(--soft); overflow-wrap: anywhere; }
+#messages .mine { align-self: end; }
+#messages .private { background: var(--tint); }
+#messages div { font-size: 0.8rem; color: var(--quiet); }
+#messages strong { font-weight: 500; color: var(--text); }
+#messages .private .whom { font-weight: 500; color: var(--orange-text); }
+#messages p { white-space: pre-wrap; }
+#messages a { color: var(--orange-text); }
+#to-pill { position: relative; gap: 0.5rem; padding-left: 1rem; background: var(--soft); }
+#to { flex: 1; min-width: 0; height: 2.6rem; padding: 0 2.6rem 0 0; border: 0; border-radius: 99rem; outline: 0; appearance: none; background: none; color: inherit; font: inherit; font-weight: 500; text-overflow: ellipsis; cursor: pointer; }
+#to option { background: var(--panel); }
+#to-pill svg { position: absolute; right: 0.9rem; width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+#writing { display: flex; align-items: end; gap: 0.5rem; margin-top: 0.5rem; padding: 0.3rem 0.3rem 0.3rem 1rem; border-radius: 1.7rem; background: var(--soft); }
+#to-pill:focus-within, #writing:focus-within { box-shadow: 0 0 0 2px var(--orange); }
+#words { flex: 1; min-width: 0; max-height: 8rem; padding: 0.65rem 0; border: 0; outline: 0; resize: none; field-sizing: content; background: none; color: inherit; font: inherit; }
+#words::placeholder { color: var(--quiet); }
+#chat-note { min-height: 1.3rem; margin-top: 0.4rem; padding: 0 0.6rem; font-size: 0.85rem; }
+#open-chat { position: relative; }
+.count { position: absolute; top: -0.15rem; right: -0.15rem; min-width: 1.35rem; padding: 0 0.3rem; border-radius: 99rem; background: var(--orange-text); color: var(--panel); font-size: 0.8rem; font-weight: 500; line-height: 1.35rem; text-align: center; }
+:is([data-state="asking"], [data-state="connecting"]) #open-chat { display: none; }
+@media (max-width: 56rem) {
+  .chatting { --side: 0rem; }
+  #chat { inset: 0; width: auto; padding-bottom: max(1rem, env(safe-area-inset-bottom)); border-radius: 0; }
+}
+
 .top, .bar { transition: opacity 0.3s; }
 [data-state="talking"].still { cursor: none; }
 [data-state="talking"].still .top:not(:focus-within),
@@ -319,6 +352,8 @@ header {
   #calls .link { font-size: 0; gap: 0; }
   .bar .avatar { display: none; }
   .bar .circle { --size: 3.1rem; }
+  .bar:has(#share:not([hidden])) { gap: 0.3rem; }
+  .bar:has(#share:not([hidden])) .circle { --size: 2.7rem; }
   .bar .who { padding-right: 0; }
   .bar strong { font-size: 1.05rem; }
   .top, #corner { margin: 0.8rem; }
@@ -327,6 +362,10 @@ header {
   [data-state="waiting"] .top { display: none; }
   [data-others="1"] #you, [data-view="grid"][data-others="2"] #you { margin: 0.8rem; aspect-ratio: 3 / 4; }
   :is([data-others="1"], [data-view="strip"]) .person:not(.main) .avatar, [data-others="2"] #you .avatar { width: 2.8rem; height: 2.8rem; font-size: 1.05rem; }
+}
+@media (max-width: 22rem) {
+  .bar { gap: 0.25rem; }
+  .bar .circle { --size: 2.7rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
@@ -338,7 +377,7 @@ header {
 .small-window #call { gap: 0.3rem; padding: 0.3rem; --row: 26vh; }
 .small-window .person { border-radius: 1rem !important; }
 .small-window .top, .small-window #link-bar, .small-window .who, .small-window .bar .avatar,
-.small-window :is(#share, #more, #menu, #flip) { display: none; }
+.small-window :is(#share, #open-chat, #more, #menu, #flip) { display: none; }
 .small-window .bar { width: auto; margin: 0.6rem; padding: 0.3rem; gap: 0.35rem; }
 .small-window .bar .circle { --size: 2.5rem; }
 .small-window #corner { margin: 0.5rem; }
