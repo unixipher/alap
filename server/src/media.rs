@@ -328,3 +328,30 @@ impl Media {
             self.settle(&member.room);
         }
     }
+
+    // ---------- network ----------
+
+    fn receive(&mut self, packet: &[u8], from: SocketAddr) {
+        let Ok(contents) = packet.try_into() else { return };
+        let receive = Receive { proto: Protocol::Udp, source: from, destination: self.address, contents };
+        let input = Input::Receive(Instant::now(), receive);
+        let Some((&id, member)) = self.members.iter_mut().find(|(_, member)| member.rtc.accepts(&input)) else {
+            return;
+        };
+        if member.rtc.handle_input(input).is_err() {
+            member.rtc.disconnect();
+        }
+        self.drive(id);
+    }
+
+    /// Lets everyone do the work that is due.
+    fn drive_all(&mut self) {
+        for _ in 0..20 {
+            let now = Instant::now();
+            let due: Vec<_> = self.members.iter().filter(|(_, m)| m.wake <= now).map(|(id, _)| *id).collect();
+            if due.is_empty() {
+                return;
+            }
+            due.into_iter().for_each(|id| self.drive(id));
+        }
+    }
