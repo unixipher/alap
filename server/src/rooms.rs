@@ -168,3 +168,14 @@ impl Room {
         self.tell_knocks();
     }
 }
+
+#[derive(Default)]
+pub struct Rooms {
+    rooms: HashMap<String, Room>,
+    places: HashMap<u64, String>, // which room each connection is in
+    tries: HashMap<String, u32>,
+}
+
+pub fn is_code(text: &str) -> bool {
+    text.len() == 4 && text.bytes().all(|b| b.is_ascii_alphanumeric())
+}
