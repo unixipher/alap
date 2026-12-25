@@ -5,6 +5,9 @@
 //! A link belongs to its maker for ever, and only they can start a call with it. We do not save who made which link:
 //! the first five letters are random, and the last five come from them, from the account of the maker, and from our
 //! secret. So we can calculate again whether a link is yours, and nobody else can make a link that is.
+//!
+//! The host can open breakout rooms. Everyone chooses one, and hears and sees only the people in it. For the part that
+//! passes video and messages on, each of them is a call of its own: "abc-defg-hij/2" is the second one.
 //! Rooms live in memory only, and disappear a while after everybody has left.
 
 use std::{
@@ -17,6 +20,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
 pub const MAX_PEOPLE: usize = 8;
+/// Breakout rooms in a call
+const MAX_BREAKOUTS: u8 = 4;
+/// How long people can finish what they say before everyone comes back.
+pub const CLOSING: Duration = Duration::from_secs(10);
 const MAX_SDP: usize = 100_000;
 /// Keys for the end-to-end encryption are short.
 pub const MAX_KEY: usize = 200;
@@ -47,6 +54,10 @@ pub enum Ask {
     Chat { to: u64, data: String },
     /// Something on the whiteboard, locked too. Without `to`, it goes to everyone in the call.
     Draw { #[serde(default)] to: Option<u64>, data: String },
+    /// Open this many breakout rooms, or bring everyone back with 0. Only the host can.
+    Breakouts { count: u8 },
+    /// Go to a breakout room, or back to the main room with 0.
+    Go { breakout: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -103,7 +114,10 @@ pub enum Tell {
     Busy,
     Answer { sdp: String },
     /// Everyone else in the call, and who is on the big picture.
-    People { people: Vec<Other>, main: Option<usize> },
+    /// `breakout` is the room you are in now.
+    People { breakout: u8, people: Vec<Other>, main: Option<usize> },
+    /// How many breakout rooms there are, and who is where. When they are `closing`, everyone comes back soon.
+    Breakouts { count: u8, closing: bool, host: bool, people: Vec<Place> },
     /// Which sizes of your video somebody watches.
     Layers { on: Vec<(&'static str, u64)> },
     Reaction { slot: usize, emoji: &'static str },
@@ -116,6 +130,13 @@ pub enum Tell {
 pub struct Knock {
     pub id: u64,
     pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Place {
+    pub name: String,
+    pub breakout: u8,
+    pub you: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -164,9 +185,48 @@ struct Room {
     knocking: Vec<Entry>,
     waiting: Vec<(Person, bool)>, // and whether they made the link
     empty_since: Option<Instant>,
+    breakouts: u8,
+    closing: bool,
+    chosen: HashMap<u64, u8>, // the breakout room of each connection. The others are in the main room.
+    last: HashMap<String, u8>, // where users were who lost their line
 }
 
+/// People who go somewhere else, and where to
+pub type Moves = Vec<(u64, String)>;
+
 impl Room {
+    fn breakout_of(&self, connection: u64) -> u8 {
+        self.chosen.get(&connection).copied().unwrap_or(0)
+    }
+
+    /// The name of the call that this person hears and sees
+    fn call_of(&self, connection: u64) -> String {
+        call_name(&self.code, self.breakout_of(connection))
+    }
+
+    fn tell_breakouts(&self) {
+        let host = self.host().map(|host| host.connection);
+        for person in &self.inside {
+            let place = |other: &Person| Place {
+                name: other.name.clone(),
+                breakout: self.breakout_of(other.connection),
+                you: other.connection == person.connection,
+            };
+            let people = if self.breakouts > 0 { self.inside.iter().map(place).collect() } else { vec![] };
+            let host = Some(person.connection) == host;
+            person.tell(Tell::Breakouts { count: self.breakouts, closing: self.closing, host, people });
+        }
+    }
+
+    fn end_breakouts(&mut self) -> Moves {
+        self.breakouts = 0;
+        self.closing = false;
+        self.last.clear();
+        let moves = self.chosen.drain().map(|(connection, _)| (connection, self.code.clone())).collect();
+        self.tell_breakouts();
+        moves
+    }
+
     fn tell_waiting(&self) {
         for (person, mine) in &self.waiting {
             self.tell_names(person, *mine);
@@ -203,7 +263,17 @@ impl Room {
         person.tell(Tell::Entered { room: self.code.clone() });
         self.tell_waiting();
         self.tell_knocks();
+        self.tell_breakouts();
     }
+}
+
+fn call_name(code: &str, breakout: u8) -> String {
+    if breakout == 0 { code.into() } else { format!("{code}/{breakout}") }
+}
+
+/// The breakout room in the name of a call
+pub fn breakout_in(call: &str) -> u8 {
+    call.split_once('/').and_then(|(_, number)| number.parse().ok()).unwrap_or(0)
 }
 
 #[derive(Default)]
@@ -314,6 +384,8 @@ impl Rooms {
         room.code = code.clone();
         if !used {
             room.allowed.clear();
+            room.last.clear();
+            (room.breakouts, room.closing) = (0, false);
         }
         if mine {
             room.owner = Some(person.user.clone());
@@ -324,8 +396,14 @@ impl Rooms {
             room.tell_knocks();
             return Some(None);
         }
+        // Someone whose line broke comes back to their breakout room. The old line may not be closed yet.
+        let old = room.inside.iter().filter(|other| other.user == person.user).map(|other| room.breakout_of(other.connection)).max();
+        let breakout = room.last.remove(&person.user).or(old).unwrap_or(0);
+        if how == How::Back && breakout > 0 {
+            room.chosen.insert(person.connection, breakout);
+        }
         room.put_inside(person);
-        Some(Some((code, entry)))
+        Some(Some((room.call_of(person.connection), entry)))
     }
 
     /// The host lets someone in, or not. Returns the room and the entry of a person who is inside now.
@@ -349,12 +427,64 @@ impl Rooms {
         Some(None)
     }
 
+    /// The host opens breakout rooms, or closes them with 0. Returns None when the request makes no sense. If everyone
+    /// should come back after a moment, call `close_breakouts` with this code then.
+    pub fn open_breakouts(&mut self, host: &Person, count: u8) -> Option<Option<String>> {
+        let room = self.rooms.get_mut(self.places.get(&host.connection)?)?;
+        if count > MAX_BREAKOUTS {
+            return None;
+        }
+        if room.host()?.connection != host.connection || room.closing || (count > 0) == (room.breakouts > 0) {
+            return Some(None);
+        }
+        if count == 0 && room.chosen.is_empty() {
+            room.end_breakouts();
+            return Some(None);
+        }
+        room.closing = count == 0;
+        if count > 0 {
+            room.breakouts = count;
+        }
+        room.tell_breakouts();
+        Some(room.closing.then(|| room.code.clone()))
+    }
+
+    pub fn close_breakouts(&mut self, code: &str) -> Moves {
+        self.rooms.get_mut(code).filter(|room| room.closing).map(Room::end_breakouts).unwrap_or_default()
+    }
+
+    /// Someone chooses a breakout room, or the main room with 0.
+    pub fn go(&mut self, person: &Person, breakout: u8) -> Option<Moves> {
+        let room = self.rooms.get_mut(self.places.get(&person.connection)?)?;
+        let id = person.connection;
+        if !room.inside.iter().any(|other| other.connection == id) {
+            return None;
+        }
+        if breakout > room.breakouts || breakout == room.breakout_of(id) {
+            return Some(vec![]); // they may have closed a moment ago
+        }
+        if breakout == 0 {
+            room.chosen.remove(&id);
+        } else {
+            room.chosen.insert(id, breakout);
+        }
+        room.tell_breakouts();
+        Some(vec![(id, room.call_of(id))])
+    }
+
     /// The connection is closed.
     pub fn leave(&mut self, connection: u64) {
         let Some(code) = self.places.remove(&connection) else { return };
         let Some(room) = self.rooms.get_mut(&code) else { return };
         let before = room.inside.len() + room.knocking.len();
-        room.inside.retain(|person| person.connection != connection);
+        if let Some(gone) = room.inside.iter().position(|person| person.connection == connection) {
+            let user = room.inside.remove(gone).user;
+            if let Some(breakout) = room.chosen.remove(&connection)
+                && !room.inside.iter().any(|person| person.user == user)
+            {
+                room.last.insert(user, breakout);
+            }
+        }
         room.knocking.retain(|entry| entry.person.connection != connection);
         room.waiting.retain(|(person, _)| person.connection != connection);
         if room.inside.is_empty() {
@@ -366,6 +496,7 @@ impl Rooms {
         if room.inside.len() + room.knocking.len() != before {
             room.tell_waiting();
             room.tell_knocks();
+            room.tell_breakouts();
         }
         if room.inside.is_empty() && room.empty_since.is_none() && before > 0 {
             room.empty_since = Some(Instant::now());
@@ -389,9 +520,19 @@ mod tests {
             Page(Person { connection, user: user.into(), name: user.to_uppercase(), line }, heard)
         }
 
-        /// Everything the server said since the last time
+        /// Everything the server said since the last time, without where people are
         fn heard(&mut self) -> Vec<Tell> {
+            self.all().into_iter().filter(|tell| !matches!(tell, Tell::Breakouts { .. })).collect()
+        }
+
+        fn all(&mut self) -> Vec<Tell> {
             std::iter::from_fn(|| self.1.try_recv().ok()).collect()
+        }
+
+        /// What the server said last about the breakout rooms: how many, closing, and who is where
+        fn breakouts(&mut self) -> (u8, bool, Vec<(String, u8)>) {
+            let Some(Tell::Breakouts { count, closing, people, .. }) = self.all().pop() else { panic!() };
+            (count, closing, people.into_iter().map(|place| (place.name, place.breakout)).collect())
         }
 
         fn enter(&mut self, rooms: &mut Rooms, how: How) -> Tell {
@@ -532,6 +673,55 @@ mod tests {
         }
         // With another secret, it is not her link
         assert!(!Rooms::new("other".into()).is_maker("asha", &code));
+    }
+
+    #[test]
+    fn everyone_chooses_a_breakout_room() {
+        let mut rooms = Rooms::default();
+        let (mut asha, mut ravi, mina) = (Page::new(1, "asha"), Page::new(2, "ravi"), Page::new(3, "mina"));
+        asha.enter(&mut rooms, How::Join);
+        ravi.enter(&mut rooms, How::Join);
+        assert!(rooms.go(&ravi.0, 1).is_none()); // he only waits at the door
+        rooms.allow(&asha.0, 2, true).unwrap();
+        let at = |number: u8| format!("{}/{number}", link());
+
+        // Only the host opens them, and nobody can go to one that is not there.
+        assert_eq!(rooms.go(&ravi.0, 1), Some(vec![]));
+        assert_eq!(rooms.open_breakouts(&ravi.0, 2), Some(None));
+        assert_eq!(rooms.go(&ravi.0, 1), Some(vec![]));
+        assert!(rooms.open_breakouts(&asha.0, MAX_BREAKOUTS + 1).is_none());
+        assert!(rooms.open_breakouts(&mina.0, 2).is_none());
+        assert_eq!(rooms.open_breakouts(&asha.0, 2), Some(None));
+        assert_eq!(rooms.go(&ravi.0, 3), Some(vec![]));
+        assert_eq!(rooms.go(&ravi.0, 2), Some(vec![(2, at(2))]));
+        assert_eq!(breakout_in(&at(2)), 2);
+        assert_eq!(breakout_in(&link()), 0);
+        assert_eq!(asha.breakouts(), (2, false, vec![("ASHA".into(), 0), ("RAVI".into(), 2)]));
+
+        // After a broken line he is back in the same room, also when the old line is still there.
+        let again = |rooms: &mut Rooms, connection, user: &str| {
+            let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false };
+            let entry = Entry { person: Page::new(connection, user).0, offer: "offer".into(), state, key: "key".into() };
+            rooms.enter(entry, link(), How::Back).unwrap().unwrap().0
+        };
+        assert_eq!(again(&mut rooms, 4, "ravi"), at(2));
+        rooms.leave(2);
+        rooms.leave(4);
+        assert_eq!(again(&mut rooms, 5, "ravi"), at(2));
+
+        // Closing gives them a moment. Then everyone is in the main room.
+        assert_eq!(rooms.close_breakouts(&link()), []);
+        assert_eq!(rooms.open_breakouts(&asha.0, 0), Some(Some(link())));
+        assert_eq!(rooms.open_breakouts(&asha.0, 0), Some(None));
+        assert!(asha.breakouts().1);
+        assert_eq!(rooms.close_breakouts(&link()), [(5, link())]);
+        assert_eq!(asha.breakouts(), (0, false, vec![]));
+        assert_eq!(rooms.close_breakouts(&link()), []);
+
+        // When nobody is in one, they close at once.
+        rooms.open_breakouts(&asha.0, 4).unwrap();
+        assert_eq!(rooms.open_breakouts(&asha.0, 0), Some(None));
+        assert_eq!(asha.breakouts(), (0, false, vec![]));
     }
 
     #[test]

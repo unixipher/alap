@@ -18,6 +18,7 @@ let to = ""; // the key of one person, or "" for everyone. A key stays the same 
 let toName = "";
 let unread = 0;
 let sending = false;
+let roomName = ""; // while there are breakout rooms
 
 export function start(sendTo) {
   end();
@@ -29,7 +30,7 @@ export function end() {
   send = null;
   people = [];
   names = new Map();
-  to = toName = "";
+  to = toName = roomName = "";
   sending = false;
   $("messages").replaceChildren();
   $("words").value = "";
@@ -68,12 +69,23 @@ export function setPeople(list) {
   if (!same) drawPeople();
 }
 
+// Messages reach only the people in your room, so the list says where you were when they came.
+export function setRoom(name, isNew) {
+  roomName = name;
+  if (isNew) {
+    const line = Object.assign(document.createElement("li"), { className: "place", textContent: `You are in ${name || "the main room"}` });
+    $("messages").append(line);
+    line.scrollIntoView({ block: "nearest" });
+  }
+  drawPeople();
+}
+
 const isGone = () => Boolean(to) && !people.some(({ key }) => key === to);
 
 function choices() {
   const all = [{ key: "", name: "Everyone" }, ...people];
   // Someone who left stays chosen. Changing to "Everyone" by itself could show a private message to all.
-  if (isGone()) all.push({ key: to, name: `${toName} (left)` });
+  if (isGone()) all.push({ key: to, name: `${toName} (${roomName ? "not here" : "left"})` });
   return all;
 }
 
@@ -86,8 +98,8 @@ function drawPeople() {
 function drawNote(problem = "") {
   $("chat-note").textContent = problem
     || (!people.length ? "Nobody else is here yet."
-      : isGone() ? `${toName} is not in the call any more. Choose someone else.`
-      : to ? `Only ${toName} will see this.` : "");
+      : isGone() ? `${toName} is not ${roomName ? "in this room" : "in the call any more"}. Choose someone else.`
+      : to ? `Only ${toName} will see this.` : roomName ? `Only people in ${roomName} will see this.` : "");
   $("send-words").disabled = !people.length || isGone();
 }
 

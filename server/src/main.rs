@@ -29,7 +29,7 @@ use axum::{
 };
 use login::Login;
 use media::Command;
-use rooms::{Ask, Entry, MAX_CHAT, MAX_DRAW, MAX_KEY, Person, Rooms, Tell, is_code};
+use rooms::{Ask, CLOSING, Entry, MAX_CHAT, MAX_DRAW, MAX_KEY, Person, Rooms, Tell, is_code};
 use serde::Deserialize;
 use serde_json::json;
 use summary::{MAX_TRANSCRIPT, Summaries, Summary};
@@ -37,7 +37,7 @@ use tokio::{
     sync::mpsc::{UnboundedSender, unbounded_channel},
     time::{Instant, interval, timeout},
 };
-use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
+use tower_http::{services::{ServeDir, ServeFile}, set_header::SetResponseHeaderLayer};
 
 const PING_EVERY: Duration = Duration::from_secs(20);
 const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "👏", "🎉", "✋"];
@@ -46,6 +46,8 @@ const SILENT_LIMIT: Duration = Duration::from_secs(50);
 const MAX_CHATS: u32 = 300;
 /// The same for drawings. A page sends at most 20 in a second.
 const MAX_DRAWS: u32 = 1000;
+/// The same for going to breakout rooms
+const MAX_MOVES: u32 = 30;
 
 struct App {
     rooms: Mutex<Rooms>,
@@ -98,6 +100,8 @@ async fn main() {
         .route("/settings.json", get(settings))
         .route("/recording-key", post(recording_key))
         .route("/summary", post(summary).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT + 1000)))
+        .route_service("/privacy", ServeFile::new(format!("{web}/privacy.html")))
+        .route_service("/terms", ServeFile::new(format!("{web}/terms.html")))
         .fallback_service(
             ServeDir::new(web)
                 .append_index_html_on_directories(false)
@@ -234,7 +238,7 @@ async fn send(socket: &mut WebSocket, tell: &Tell) -> Option<()> {
 }
 
 /// Returns None when the request makes no sense.
-fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
+fn answer(app: &Arc<App>, person: &Person, ask: Ask) -> Option<()> {
     match ask {
         Ask::Watch { room } => app.rooms.lock().unwrap().watch(person, room)?,
         Ask::Enter { room, how, offer, state, key } => {
@@ -262,13 +266,27 @@ fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
             app.media.send(Command::Draw { from: person.connection, to, data }).ok()?;
         }
         Ask::Secret { .. } | Ask::Chat { .. } | Ask::Draw { .. } => return None,
+        Ask::Breakouts { count } => {
+            if let Some(code) = app.rooms.lock().unwrap().open_breakouts(person, count)? {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(CLOSING).await;
+                    let mut rooms = app.rooms.lock().unwrap();
+                    let _ = app.media.send(Command::Move(rooms.close_breakouts(&code)));
+                });
+            }
+        }
+        Ask::Go { breakout } => {
+            let mut rooms = app.rooms.lock().unwrap();
+            app.media.send(Command::Move(rooms.go(person, breakout)?)).ok()?;
+        }
         Ask::State { state } => app.media.send(Command::State { connection: person.connection, state }).ok()?,
     }
     Some(())
 }
 
 /// Returns when the page is closed, or when it says something wrong.
-async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -> Option<()> {
+async fn talk(app: &Arc<App>, mut socket: WebSocket, connection: u64, origin: &str) -> Option<()> {
     let Message::Text(hello) = timeout(Duration::from_secs(10), socket.recv()).await.ok()??.ok()? else {
         return None;
     };
@@ -282,12 +300,14 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
     let mut last_heard = Instant::now();
     let mut chats = 0;
     let mut draws = 0;
+    let mut moves = 0;
     loop {
         tokio::select! {
             tell = to_tell.recv() => send(&mut socket, &tell?).await?,
             _ = ping.tick() => {
                 chats = 0;
                 draws = 0;
+                moves = 0;
                 if last_heard.elapsed() > SILENT_LIMIT {
                     return None;
                 }
@@ -299,7 +319,8 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
                     let ask: Ask = serde_json::from_str(&text).ok()?;
                     chats += u32::from(matches!(ask, Ask::Chat { .. }));
                     draws += u32::from(matches!(ask, Ask::Draw { .. }));
-                    if chats > MAX_CHATS || draws > MAX_DRAWS {
+                    moves += u32::from(matches!(ask, Ask::Go { .. } | Ask::Breakouts { .. }));
+                    if chats > MAX_CHATS || draws > MAX_DRAWS || moves > MAX_MOVES {
                         return None;
                     }
                     answer(app, &person, ask)?;

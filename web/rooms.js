@@ -70,10 +70,11 @@ const NO = {
 };
 
 // Goes into a room. `how` is "new" for a new link, "join" for someone's link, or "back" after a reload or for your own link.
-// `hear` has: wait(), entered(room), knocks(people), answer(sdp), people(people, main), layers(names), reaction(slot, emoji), chat(from, message), draw(from, message), code(text), out(reason)
+// `hear` has: wait(), entered(room), knocks(people), answer(sdp), people(people, main, breakout), breakouts(message), layers(names), reaction(slot, emoji), chat(from, message), draw(from, message), code(text), out(reason)
 export function enterRoom(room, name, how, call, hear) {
   return new Promise((done, fail) => {
     let inside = false;
+    let place = 0; // our breakout room
     const stop = (text) => {
       clearTimeout(timer);
       mine.close();
@@ -100,14 +101,19 @@ export function enterRoom(room, name, how, call, hear) {
       },
       knocks: ({ people }) => hear.knocks(people),
       answer: ({ sdp }) => hear.answer(sdp),
-      people({ people, main }) {
+      people({ people, main, breakout }) {
+        place = breakout;
         call.lock.setPeople(people).then(() => hear.code(call.lock.code));
-        hear.people(people, main);
+        hear.people(people, main, breakout);
       },
+      breakouts: (message) => hear.breakouts(message),
       layers: ({ on }) => hear.layers(on),
       secret: ({ from, data }) => call.lock.receive(from, data),
       chat: ({ from, data }) => call.lock.openChat(from, data, (message) => hear.chat(from, message)),
-      draw: ({ from, data }) => call.lock.openDraw(from, data, (message) => hear.draw(from, message)),
+      draw({ from, data }) {
+        const at = place; // it takes a moment to open, and we may be in another room then
+        call.lock.openDraw(from, data, (message) => at === place && hear.draw(from, message));
+      },
       reaction: ({ slot, emoji }) => hear.reaction(slot, emoji),
     });
     // The person may leave before anyone let them in.

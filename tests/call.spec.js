@@ -1661,3 +1661,132 @@ test("AI sums up a recorded call without the names, and only its own account can
     service.close();
   }
 });
+
+// ---------- breakout rooms ----------
+
+const goTo = async (page, place) => {
+  if (await page.locator("#rooms").isHidden()) await button(page, "Breakout rooms").click();
+  await button(page, `Go to ${place}`).click();
+};
+const writeInRoom = async (page, words) => {
+  if (await page.locator("#chat").isHidden()) await page.locator("#open-chat").click();
+  await page.locator("#words").fill(words);
+  await button(page, "Send").click();
+};
+
+test("in breakout rooms, people hear, see and write only to the people in their room", async ({ context }) => {
+  test.setTimeout(120_000);
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  const mina = await join(context, asha, link, "Mina Roy");
+  // A drawing for everyone, in the main room
+  await button(asha, "Whiteboard").click();
+  await asha.locator("[data-tool=rect]").click();
+  await pull(asha, [300, 150], [400, 200]);
+  await expect.poll(() => kinds(ravi)).toBe("rect");
+
+  // Only the host can open them
+  await button(ravi, "Reactions and more").click();
+  await expect(ravi.locator("#rooms-option")).toBeHidden();
+  await button(asha, "Reactions and more").click();
+  expect((await asha.locator("#menu").boundingBox()).y).toBeGreaterThanOrEqual(0); // nothing is cut off beside the whiteboard
+  await asha.locator("#menu-rooms").click();
+  await button(asha, "One more room").click();
+  await expect(asha.getByText("3 rooms")).toBeVisible();
+  await button(asha, "Open the rooms").click();
+  for (const page of [asha, ravi, mina]) await expect(button(page, "Go to Room 3")).toBeVisible();
+  await expect(button(ravi, "Bring everyone back")).toBeHidden();
+
+  await goTo(ravi, "Room 1");
+  await expect(ravi.getByText("Nobody else is in Room 1 yet")).toBeVisible();
+  await expect(person(asha, "Ravi Das")).toBeHidden();
+  await expect(person(asha, "Mina Roy")).toBeVisible();
+  await goTo(mina, "Room 1");
+  await expect(asha.getByText("Mina Roy left the main room.")).toBeVisible();
+  await videoMoves(main(ravi));
+  await videoMoves(main(mina));
+  await expect(ravi.locator("#place-name")).toHaveText("Room 1");
+  await expect(person(ravi, "Asha Sen")).toBeHidden();
+  // They have a new key, and each other's code
+  const codes = await Promise.all([ravi, mina].map((page) => page.locator("#code").textContent()));
+  expect(codes[0]).toBe(codes[1]);
+  expect(codes[0].length).toBeGreaterThan(20);
+
+  // Chat and whiteboard are only for the room
+  await writeInRoom(ravi, "Only for this room");
+  await expect(mina.locator("#messages")).toContainText("Only for this room");
+  await expect(ravi.getByText("Only people in Room 1 will see this.")).toBeVisible();
+  expect(await kinds(ravi)).toBe("");
+  await ravi.locator("#close-chat").click();
+  await button(ravi, "Whiteboard").click();
+  await ravi.locator("[data-tool=oval]").click();
+  await pull(ravi, [300, 150], [400, 200]);
+  await expect.poll(() => kinds(mina)).toBe("oval");
+  expect(await kinds(asha)).toBe("rect");
+
+  // The host visits them, and goes back
+  await goTo(asha, "Room 1");
+  await expect.poll(() => kinds(asha)).toBe("oval");
+  await expect(ravi.getByText("3 people in Room 1")).toBeVisible();
+  await goTo(asha, "the main room");
+  await expect.poll(() => kinds(asha)).toBe("rect");
+
+  // Someone who loads the page again comes back to the same room
+  await mina.reload();
+  await button(mina, "Join the call").click();
+  await expect(mina.locator("#place-name")).toHaveText("Room 1", { timeout: 20_000 });
+  await videoMoves(person(ravi, "Mina Roy").locator("video"));
+  await expect.poll(() => kinds(mina)).toBe("oval");
+
+  // Everyone comes back after a moment
+  await button(asha, "Breakout rooms").click();
+  await button(asha, "Bring everyone back").click();
+  await expect(ravi.locator("#place-name")).toHaveText(/^Back in \d+ s$/);
+  await expect(person(ravi, "Mina Roy")).toBeVisible();
+  for (const page of [asha, ravi, mina]) {
+    await expect(page.locator("#place")).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator("#call")).toHaveAttribute("data-others", "2");
+    await expect.poll(() => kinds(page)).toBe("rect");
+  }
+  await videoMoves(person(asha, "Ravi Das").locator("video"));
+  await videoMoves(person(mina, "Asha Sen").locator("video"));
+  await expect(asha.locator("#messages")).not.toContainText("Only for this room");
+});
+
+test("going to another room stops sharing your screen, and a new person starts in the main room", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  await button(asha, "Reactions and more").click();
+  await asha.locator("#menu-rooms").click();
+  await button(asha, "Open the rooms").click();
+  await button(ravi, "Share your screen").click();
+  await expect(ravi.getByText("Sharing your screen")).toBeVisible();
+  await goTo(ravi, "Room 2");
+  await expect(ravi.getByText("Sharing your screen")).toBeHidden();
+  const mina = await join(context, asha, link, "Mina Roy");
+  await expect(mina.locator("#rooms-list")).toContainText("Ravi Das");
+  await expect(person(mina, "Ravi Das")).toBeHidden();
+  await goTo(mina, "Room 2");
+  await videoMoves(main(ravi));
+  // The host leaves, and the next person can bring everyone back
+  await button(asha, "End call").click();
+  await button(ravi, "Breakout rooms").click();
+  await expect(button(ravi, "Bring everyone back")).toBeVisible();
+  await ravi.context().close();
+});
+
+test("the first page ends with links to the privacy policy and the terms", async ({ page }) => {
+  await page.goto("/");
+  const footer = page.locator("footer");
+  await expect(footer).toBeVisible();
+  for (const [name, title] of [["Privacy policy", "Privacy policy"], ["Terms of use", "Terms of use"]]) {
+    await footer.getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole("link", { name: "Alap", exact: true }).click();
+    await expect(footer).toBeVisible();
+  }
+  await page.goto("/?as=Asha Sen");
+  await expect(button(page, "Start a call")).toBeVisible();
+  await expect(footer).toBeHidden();
+});

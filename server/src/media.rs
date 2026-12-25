@@ -27,7 +27,7 @@ use tokio::{
     time::{MissedTickBehavior, interval},
 };
 
-use crate::rooms::{Entry, Other, Person, Picture, Sending, Tell};
+use crate::rooms::{Entry, Moves, Other, Person, Picture, Sending, Tell, breakout_in};
 
 /// Quarter, half and full size.
 const LAYERS: [&str; 3] = ["q", "h", "f"];
@@ -70,6 +70,8 @@ pub enum Command {
     Secret { from: u64, to: u64, data: String },
     Chat { from: u64, to: u64, data: String },
     Draw { from: u64, to: Option<u64>, data: String },
+    /// People go to a breakout room, or come back.
+    Move(Moves),
     Leave { connection: u64 },
 }
 
@@ -291,6 +293,7 @@ impl Media {
                     self.members[&viewer].person.tell(Tell::Draw { from, data: data.clone() });
                 }
             }
+            Command::Move(moves) => self.go(moves),
             Command::Leave { connection } => self.leave(connection),
         }
     }
@@ -355,6 +358,28 @@ impl Media {
                 viewer.person.tell(Tell::Reaction { slot, emoji });
             }
         }
+    }
+
+    /// Their connections stay as they are. Only who hears and sees them changes. The browsers make new keys then, as
+    /// they do when someone joins or leaves.
+    fn go(&mut self, moves: Moves) {
+        let mut changed = vec![];
+        for (id, to) in moves {
+            let Some(member) = self.members.get_mut(&id) else { continue };
+            let from = std::mem::replace(&mut member.room, to.clone());
+            member.loudness = 0.0;
+            if let Some(room) = self.rooms.get_mut(&from) {
+                room.members.retain(|other| *other != id);
+                if room.members.is_empty() {
+                    self.rooms.remove(&from);
+                }
+            }
+            self.rooms.entry(to.clone()).or_default().members.push(id);
+            changed.extend([from, to]);
+        }
+        changed.sort();
+        changed.dedup();
+        changed.iter().for_each(|room| self.settle(room));
     }
 
     fn leave(&mut self, id: u64) {
@@ -671,7 +696,7 @@ impl Media {
                     Some(Other { slot, id: source.id, key: source.key.clone(), name: source.name.clone(), paused, state: source.state })
                 })
                 .collect();
-            let tell = Tell::People { people, main: viewer.main.and_then(slot_of) };
+            let tell = Tell::People { breakout: breakout_in(code), people, main: viewer.main.and_then(slot_of) };
             if viewer.people_told.as_ref() != Some(&tell) {
                 viewer.person.tell(tell.clone());
                 viewer.people_told = Some(tell);

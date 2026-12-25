@@ -343,7 +343,13 @@ async function enter(id, how) {
       entered,
       knocks: drawKnocks,
       answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
-      people: drawPeople,
+      people(people, main, now) {
+        if (breakout !== null && breakout !== now) changeRoom(now);
+        breakout = now;
+        drawPeople(people, main);
+        drawBreakouts();
+      },
+      breakouts: hearBreakouts,
       code: (code) => $("code").replaceChildren(...code.split(" ").flatMap((part) => {
         const group = document.createElement("span");
         group.textContent = part;
@@ -479,7 +485,7 @@ function setState(state) {
 // A phone has no room for what is normal, so it shows only the name then.
 function setStatus(text) {
   $("status").textContent = text;
-  $("status").classList.toggle("normal", /on the call$/i.test(text));
+  $("status").classList.toggle("normal", /on the call$|in room \d$/i.test(text));
 }
 
 // The bar at the bottom shows who is on the big picture.
@@ -513,11 +519,17 @@ function drawPeople(people, main) {
   chat.setPeople(people);
   if (!people.length) {
     lastPeople = [];
+    const { count } = breakouts;
     if (lastNames.length) {
       sound.play("left");
       stopFloating();
-      wait(`${list(lastNames)} left. Your link still works.`);
+      wait(`${list(lastNames)} left${breakout ? ` Room ${breakout}` : count ? " the main room" : ""}.${count ? "" : " Your link still works."}`);
+    } else if (moved) {
+      stopFloating();
+      wait(count ? `Nobody else is in ${roomName(breakout)} yet` : "Waiting for someone to join");
     }
+    moved = false;
+    if (count) showLink(false);
     lastNames = [];
     drawRecording();
     showBoard();
@@ -525,6 +537,7 @@ function drawPeople(people, main) {
     alone ??= setTimeout(stopRecording, 60_000);
     return;
   }
+  moved = false;
   clearTimeout(alone);
   alone = null;
   const before = lastPeople;
@@ -562,7 +575,8 @@ function drawCall() {
   const nobodyIsBig = stage === "board" || iAmBig;
   const view = nobodyIsBig ? "strip" : people.length < 2 ? "one" : shared ? "strip" : "grid";
   $("call").dataset.view = view;
-  const count = people.length > 1 ? `${people.length + 1} people on the call` : "On the call";
+  const where = breakout ? `in Room ${breakout}` : "on the call";
+  const count = people.length > 1 ? `${people.length + 1} people ${where}` : where[0].toUpperCase() + where.slice(1);
   if (view === "grid" || nobodyIsBig) setPerson(list(lastNames), count);
   tiles = [];
   slots.forEach((slot, number) => {
@@ -638,6 +652,7 @@ async function openCall(name) {
   lastNames = [];
   lastPeople = [];
   drawRecording();
+  forgetBreakouts();
   const mine = (call = new Call(stream, {
     track(number, track) {
       const { element, stream } = slots[number];
@@ -711,6 +726,7 @@ function leave() {
   board?.clear();
   $("board").hidden = true;
   stopCaptions();
+  forgetBreakouts();
   clearInterval(clock);
   since = 0;
   toggleMenu(false);
@@ -989,7 +1005,8 @@ function loadBoard() {
 }
 
 function sendDrawing(message, to) {
-  call?.lock.draw(message, (data) => room?.send({ type: "draw", to, data }));
+  const at = breakout; // it is not for the people in another room
+  call?.lock.draw(message, (data) => at === breakout && room?.send({ type: "draw", to, data }));
 }
 
 function askForBoard() {
@@ -1060,6 +1077,130 @@ for (const name of ["open-board", "menu-board"]) {
 $("call").classList.toggle("looking", onlyWatches);
 whenPressed($("draw"), () => openStage("screen"));
 $("board-close").onclick = () => openStage("");
+
+// ---------- breakout rooms ----------
+//
+// The host opens them, and everyone chooses one. The server passes on only what comes from your own room, and there
+// is a new key for the people in it, so nobody can listen to another room. Each room has its own whiteboard.
+
+const MOST_ROOMS = 4;
+let breakout = null; // where you are: 0 is the main room
+let breakouts = { count: 0, closing: false, host: false, people: [] };
+let moved = false; // you are in another room, and nobody has said yet who is there
+let wanted = 2; // rooms to open
+let backAt = 0; // when everyone comes back
+let backClock = null;
+const boards = new Map(); // the whiteboards of the rooms you were in
+
+const roomName = (n) => (n ? `Room ${n}` : "the main room");
+
+function forgetBreakouts() {
+  breakout = null;
+  breakouts = { count: 0, closing: false, host: false, people: [] };
+  moved = false;
+  wanted = 2;
+  boards.clear();
+  clearInterval(backClock);
+  toggleBreakouts(false);
+  drawBreakouts();
+}
+
+function hearBreakouts(message) {
+  const before = breakouts;
+  breakouts = message;
+  if (!message.count) for (const n of boards.keys()) if (n) boards.delete(n);
+  clearInterval(backClock);
+  if (message.closing) {
+    if (!before.closing) {
+      backAt = Date.now() + 10_000;
+      sound.play("knock");
+    }
+    backClock = setInterval(drawBack, 250);
+  }
+  if (message.count && !before.count) {
+    toggleBreakouts(true); // so everyone sees that they can choose
+    if (!message.host) sound.play("knock");
+  } else if (!message.count && before.count) toggleBreakouts(false);
+  chat.setRoom(message.count ? roomName(breakout) : "", false);
+  stayAwake();
+  drawBreakouts();
+}
+
+// Called before we hear who is in the new room.
+function changeRoom(next) {
+  const old = breakout;
+  breakout = next;
+  moved = true;
+  if (call.screen) call.stopSharing(); // it was for the people in the old room
+  if (recorder) recorder.info.names = [...new Set([...recorder.info.names, ...lastNames])];
+  for (const place of [...lines.keys()]) removeCaption(place);
+  lastPeople = [];
+  lastNames = [];
+  stage = "";
+  if (board) {
+    const mine = board.putAway();
+    if (!old || breakouts.count) boards.set(old, mine);
+    if (boards.has(next)) board.bringBack(boards.get(next));
+    boards.delete(next);
+  }
+  boardAnswer = null;
+  boardIsOld = true; // ask what is on the board there
+  chat.setRoom(breakouts.count ? roomName(next) : "", true);
+  toggleBreakouts(false);
+}
+
+function drawBack() {
+  const left = Math.max(0, Math.ceil((backAt - Date.now()) / 1000));
+  const text = breakouts.closing ? `Back in ${left} s` : breakout ? `Room ${breakout}` : "Main room";
+  if ($("place-name").textContent !== text) $("place-name").textContent = text;
+  if (breakouts.closing) stayAwake();
+}
+
+function drawBreakouts() {
+  const { count, closing, host, people } = breakouts;
+  const open = count > 0;
+  $("call").classList.toggle("split", open);
+  $("place").hidden = !open;
+  drawBack();
+  $("rooms-option").hidden = !open && !(host && lastPeople.length);
+  if (!open && !(host && lastPeople.length)) toggleBreakouts(false);
+  $("rooms-text").textContent = closing ? "Everyone comes back to the main room in a moment."
+    : open ? "Choose a room. You hear and see only the people in it."
+    : "Split the call into small groups. Everyone chooses a room, and you can bring them back.";
+  $("rooms-setup").hidden = open;
+  $("rooms-count").textContent = wanted === 1 ? "1 room" : `${wanted} rooms`;
+  $("rooms-less").disabled = wanted <= 1;
+  $("rooms-more").disabled = wanted >= MOST_ROOMS;
+  $("rooms-end").hidden = !open || !host || closing;
+  const hadFocus = document.activeElement?.dataset?.breakout;
+  $("rooms-list").replaceChildren(...(open ? Array.from({ length: count + 1 }, (_, n) => {
+    const row = $("breakout").content.cloneNode(true).firstElementChild;
+    const names = people.filter((person) => person.breakout === n).map(({ name, you }) => (you ? "You" : name));
+    row.querySelector("strong").textContent = n ? `Room ${n}` : "Main room";
+    row.querySelector(".quiet").textContent = names.length ? names.join(", ") : "Nobody";
+    row.classList.toggle("here", n === breakout);
+    const go = row.querySelector("button");
+    go.dataset.breakout = n;
+    go.disabled = n === breakout;
+    go.setAttribute("aria-label", n === breakout ? `You are in ${roomName(n)}` : `Go to ${roomName(n)}`);
+    go.querySelector("use").setAttribute("href", n === breakout ? "#i-check" : "#i-arrow");
+    go.onclick = () => room?.send({ type: "go", breakout: n });
+    return row;
+  }) : []));
+  if (hadFocus) $("rooms-list").querySelector(`[data-breakout="${hadFocus}"]`)?.focus();
+}
+
+function toggleBreakouts(open) {
+  $("rooms").hidden = !open;
+  $("open-rooms").setAttribute("aria-expanded", open);
+}
+$("open-rooms").onclick = () => toggleBreakouts($("rooms").hidden);
+$("menu-rooms").onclick = () => { toggleMenu(false); toggleBreakouts(true); };
+$("close-rooms").onclick = () => toggleBreakouts(false);
+$("rooms-less").onclick = () => { wanted--; drawBreakouts(); };
+$("rooms-more").onclick = () => { wanted++; drawBreakouts(); };
+$("rooms-open").onclick = () => room?.send({ type: "breakouts", count: wanted });
+$("rooms-close").onclick = () => room?.send({ type: "breakouts", count: 0 });
 
 // ---------- recording ----------
 //

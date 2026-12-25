@@ -195,6 +195,20 @@ export function keepScreens(screens) {
   sorted = null;
 }
 
+// Each breakout room has its own whiteboard. This takes ours away and returns it, and `bringBack` shows it again.
+export function putAway() {
+  hide();
+  hand = pinch = null;
+  fingers.clear();
+  const old = { things: everything().filter(({ s }) => !s), page, pages, turn };
+  clear();
+  return old;
+}
+export function bringBack(old) {
+  for (const one of old.things) put(one);
+  ({ page, pages, turn } = old);
+}
+
 export function clear() {
   things.clear();
   chosen.clear();
