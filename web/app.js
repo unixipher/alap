@@ -13,6 +13,7 @@ import * as sound from "./sound.js";
 import * as watch from "./watch.js";
 import { Recorder, canRecord } from "./record.js";
 import * as recordings from "./recordings.js";
+import { available as canSumUp } from "./summary.js";
 import * as rooms from "./rooms.js";
 
 let small = null; // the small window, when the call is in it
@@ -109,7 +110,11 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => e.key === "Escape" && toggleAccount(false));
 
-whenPressed($("google"), () => { say(""); return account.login(); }, explain);
+$("to-cards").onclick = () => {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("cards").scrollIntoView({ behavior: still ? "auto" : "smooth" });
+};
+for (const id of ["google", "google-too"]) whenPressed($(id), () => { say(""); return account.login(); }, explain);
 whenPressed($("logout"), () => {
   localStorage.removeItem("recent");
   return account.logout();
@@ -1367,6 +1372,8 @@ account.onUser((user) => {
   lockRecordings();
   if (!me) {
     leave();
+    $("features").hidden = Boolean(roomInLink()); // someone who was invited only wants to join
+    canSumUp().then((yes) => ($("show-ai").hidden = $("show-summary").hidden = !yes));
     $("login-text").textContent = roomInLink()
       ? "You are invited to a video call. Log in to join."
       : "Start a call, send the link, and talk. Nothing to install.";

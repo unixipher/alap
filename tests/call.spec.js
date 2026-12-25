@@ -808,9 +808,9 @@ test("screen sharing, captions and picture in picture are only on computers", as
     await expect(page.locator("#call[data-state=talking]")).toBeVisible();
     await expect(button(page, "Share your screen")).toBeVisible({ visible: has });
     await button(page, "Reactions and more").click();
-    await expect(page.getByText("Noise cancellation")).toBeVisible();
-    await expect(page.getByText("Picture in picture")).toBeVisible({ visible: has });
-    await expect(page.getByText("Captions in English")).toBeVisible({ visible: has });
+    await expect(page.locator("#menu").getByText("Noise cancellation")).toBeVisible();
+    await expect(page.locator("#menu").getByText("Picture in picture")).toBeVisible({ visible: has });
+    await expect(page.locator("#menu").getByText("Captions in English")).toBeVisible({ visible: has });
     await page.close();
   }
 });
@@ -1239,6 +1239,33 @@ test("a phone has only buttons in the bar, and the first page tells about encryp
   await guest.goto("/");
   await expect(guest.locator("#login").getByText("Calls are end-to-end encrypted")).toBeVisible();
   await guest.close();
+});
+
+test("before you log in, the first page shows what Alap can do", async ({ browser }) => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180 }, { width: 320, height: 568 }]) {
+    const context = await browser.newContext({ baseURL: "http://localhost:5174", viewport });
+    await context.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+    const page = await context.newPage();
+    await page.goto("/");
+    expect(await page.evaluate(() => [...document.querySelectorAll("[id]")].map(({ id }) => id).filter((id, n, all) => all.indexOf(id) !== n))).toEqual([]); // every id is there once
+    await expect(page.getByText("Screen sharing", { exact: true })).toBeInViewport(); // so people see that there is more below
+    await button(page, "See what Alap can do").click();
+    await expect(heading(page, "Draw together")).toBeInViewport();
+    for (const name of ["Draw together", "Never lose what was said", "You open the door"]) await expect(heading(page, name)).toBeVisible();
+    // Nothing is wider than the page, or cut off in its card
+    expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("#cards *:not(svg *)")]
+      .filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== "inline").map((e) => e.outerHTML.slice(0, 80)))).toEqual([]);
+    // The second button logs in too, and then the page fits on the screen again
+    await button(page, "Log in and start a call").click();
+    await expect(button(page, "Start a call")).toBeInViewport();
+    expect(await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight])).toEqual([0, 0]);
+    // Someone who was invited only wants to join
+    const guest = await context.newPage();
+    await guest.goto("/abc-defg-hij");
+    await expect(guest.getByText("You are invited to a video call. Log in to join.")).toBeVisible();
+    await expect(heading(guest, "More than a video call")).toBeHidden();
+    await context.close();
+  }
 });
 
 // ---------- the whiteboard ----------

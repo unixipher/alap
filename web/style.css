@@ -180,6 +180,71 @@ header {
 #find::placeholder { color: var(--quiet); }
 #finder .circle { background: var(--panel); }
 
+/* ---------- the first page, before you log in ---------- */
+
+/* This page is longer than the screen, so the whole window scrolls, and the logo goes with it. */
+#login { height: auto; min-height: calc(100dvh - 2 * var(--gap)); padding-inline: clamp(1rem, 4vw, 3rem); overflow: visible; }
+#welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: inherit; }
+/* The next part starts at the bottom of the screen, so people see that there is more */
+#login:has(#features:not([hidden])) #welcome { min-height: calc(100dvh - 2 * var(--gap) - clamp(4.25rem, 11vh, 6rem) - 15rem); padding-bottom: 1.5vh; }
+#features { width: min(100%, 68rem); display: flex; flex-direction: column; align-items: center; gap: clamp(0.3rem, 1.7vh, 0.9rem); }
+#features h2 { margin: clamp(1.2rem, 4vh, 2.5rem) 0 0; font-size: clamp(1.4rem, 1rem + 1.6vw, 2rem); letter-spacing: -0.025em; }
+#to-cards { margin: 0.2rem 0 1.2rem; }
+#to-cards svg { animation: nod 1.6s ease-in-out infinite alternate; }
+@keyframes nod { from { translate: 0 -8%; } to { translate: 0 10%; } }
+#cards { width: 100%; scroll-margin-top: 1rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); text-align: left; }
+#cards article { display: flex; flex-direction: column; padding: clamp(0.8rem, 1.6vw, 1.1rem); border-radius: clamp(1.75rem, 3vw, 2.25rem); background: var(--soft); }
+#cards .wide { grid-column: span 2; }
+#cards h3 { margin: 1.1rem 0.5rem 0.25rem; font-weight: 500; font-size: 1.2rem; letter-spacing: -0.015em; }
+#cards article > p { max-width: 34rem; margin: 0 0.5rem 0.5rem; color: var(--quiet); }
+.show { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 0.6rem; min-height: 11.5rem; padding: 1rem; border-radius: 1.4rem; background: var(--panel); }
+.show.side { flex-direction: row; align-items: center; gap: 0.8rem; }
+.show:has(#show-board) { padding: 0; }
+#show-board { width: 100%; max-height: 15rem; }
+#show-board .drawn { stroke-dasharray: 150; animation: draw 1.4s 0.6s ease-out backwards; }
+@keyframes draw { from { stroke-dashoffset: 150; } }
+.bubble { align-self: center; max-width: 100%; padding: 0.5rem 1.1rem 0.6rem; border-radius: 1.4rem; background: var(--soft); }
+.bubble small { display: block; color: var(--quiet); font-size: 0.8rem; }
+.bubble.left { align-self: start; }
+.bubble.right { align-self: end; background: var(--tint); }
+.bubble.code { font-variant-numeric: tabular-nums; }
+.sheet { flex: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 0.3rem; min-width: 0; font-size: 0.95rem; }
+.sheet p { padding: 0.45rem 0.7rem; border-radius: 0.9rem; }
+.sheet .found, #show-summary { background: var(--soft); }
+.sheet b { margin-right: 0.3rem; color: var(--orange-text); font-weight: 400; font-size: 0.85rem; }
+.sheet mark { border-radius: 0.3rem; background: var(--tint); color: var(--orange-text); }
+#show-summary { padding: 0.7rem 0.4rem; border-radius: 1.2rem; }
+#show-summary strong { display: flex; align-items: center; gap: 0.4rem; padding-left: 0.7rem; font-weight: 500; }
+#show-summary p { padding-block: 0.15rem; }
+#show-summary svg, #private .show svg, #also svg { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: var(--orange-text); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#cards #private { background: #c24700; color: #fff; }
+#cards #private > p { color: inherit; }
+#private .show { justify-content: center; color: var(--text); }
+#show-knock { align-self: center; max-width: 100%; padding: 0.45rem; background: var(--soft); }
+#show-knock .avatar { width: 2.75rem; height: 2.75rem; }
+#show-knock .circle { --size: 2.4rem; margin-left: 0.4rem; cursor: auto; pointer-events: none; }
+#also { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem clamp(0.9rem, 1.5vw, 1.8rem); padding: 0; list-style: none; }
+#also li { display: flex; align-items: center; gap: 0.5rem; }
+#features > .quiet { max-width: 34rem; text-wrap: balance; }
+@media (max-width: 74rem) { #also { display: grid; grid-template-columns: repeat(4, auto); gap: 0.7rem 2rem; } }
+@media (max-width: 56rem) {
+  #cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #cards article:last-child { grid-column: 1 / -1; }
+  #also { column-gap: 1.2rem; }
+}
+@media (max-width: 47rem) { #also { grid-template-columns: repeat(2, auto); } }
+@media (max-width: 38rem) {
+  #cards { grid-template-columns: minmax(0, 1fr); }
+  #cards .wide { grid-column: auto; }
+  .show { min-height: 9.5rem; }
+  #also { gap: 0.6rem 0.75rem; font-size: 0.9rem; }
+  #also svg { width: 1.1rem; height: 1.1rem; }
+  .show.side { flex-direction: column; justify-content: center; }
+  .sheet { flex: none; }
+}
+@media (max-width: 22rem) { #also { display: flex; } } /* two in a row have no room */
+@media (prefers-reduced-motion: reduce) { #show-board .drawn, #to-cards svg { animation: none; } }
+
 /* ---------- a recorded call ---------- */
 
 #watch { align-items: stretch; justify-content: start; text-align: left; }

@@ -58,6 +58,7 @@
   <symbol id="i-whole" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.8"/><path d="M2 20.5a7 7 0 0 1 14 0M16 4.5a3.8 3.8 0 0 1 0 7M18.5 14.5a7 7 0 0 1 3.5 6"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-long-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a9 9 0 1 0 11 11Z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-board" viewBox="0 0 24 24"><path d="M3 4h18M5 4v12h14V4M12 16v3M8 21l4-2 4 2M8.5 12c1.5-4 3 0 4-2s2-1 3-2"/></symbol>
@@ -105,6 +106,7 @@
 <main class="page" id="loading" aria-busy="true"><img src="/icon.svg" alt="" width="72"></main>
 
 <main class="page" id="login">
+  <div id="welcome">
   <h1>Face to face, <br><em>wherever you are.</em></h1>
   <p class="lead" id="login-text">Start a call, send the link, and talk. Nothing to install.</p>
   <button class="circle huge" id="google" aria-label="Continue with Google"><svg><use href="#i-google"/></svg></button>
@@ -112,6 +114,84 @@
   <p class="locked"><svg aria-hidden="true"><use href="#i-lock"/></svg>Calls are end-to-end encrypted</p>
   <p class="message" role="alert"></p>
   <div id="clerk-captcha"></div>
+  </div>
+
+  <!-- What Alap can do, with small pictures of the real thing. People with a link to a call do not see this. -->
+  <section id="features" aria-labelledby="features-title">
+    <ul id="also" aria-label="Also in Alap">
+      <li><svg aria-hidden="true"><use href="#i-screen"/></svg>Screen sharing</li>
+      <li><svg aria-hidden="true"><use href="#i-pen"/></svg>Annotate</li>
+      <li><svg aria-hidden="true"><use href="#i-people"/></svg>Background blur</li>
+      <li><svg aria-hidden="true"><use href="#i-wave"/></svg>Noise cancellation</li>
+      <li><svg aria-hidden="true"><use href="#i-float"/></svg>Picture in picture</li>
+      <li><svg aria-hidden="true"><use href="#i-smile"/></svg>Reactions</li>
+      <li><svg aria-hidden="true"><use href="#i-moon"/></svg>Dark mode</li>
+    </ul>
+    <p class="quiet">Captions, recording, screen sharing and picture in picture need a computer.</p>
+    <h2 id="features-title">More than a video call</h2>
+    <button class="circle small tint" id="to-cards" aria-label="See what Alap can do"><svg><use href="#i-long-down"/></svg></button>
+    <div id="cards">
+      <article class="wide">
+        <div class="show" aria-hidden="true">
+          <svg id="show-board" viewBox="0 0 560 250">
+            <g fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="52" y="76" width="138" height="84" rx="12"/>
+              <path d="M206 118c34-7 60 6 92 0M284 106l15 12-14 13"/>
+              <ellipse cx="385" cy="118" rx="72" ry="44"/>
+              <path class="drawn" stroke="#e03131" d="M318 184c24 14 46-8 68 3s42 6 66-7"/>
+            </g>
+            <g fill="currentColor" font-size="21" font-weight="500" text-anchor="middle"><text x="121" y="125">Idea</text><text x="385" y="125">Launch</text></g>
+            <g transform="translate(446 172)"><path fill="#7048e8" transform="scale(.062)" d="M112 78C112 52 138 40 160 53Q310 150 434 274C454 295 438 325 411 323L299 311Q280 310 271 327L227 425C216 450 180 448 172 422Q125 250 112 78Z"/><rect x="21" y="25" width="58" height="25" rx="12.5" fill="#7048e8"/><text x="50" y="42.5" fill="#fff" font-size="13.5" text-anchor="middle">Mina</text></g>
+            <g transform="translate(168 146)"><path fill="#c2255c" transform="scale(.062)" d="M112 78C112 52 138 40 160 53Q310 150 434 274C454 295 438 325 411 323L299 311Q280 310 271 327L227 425C216 450 180 448 172 422Q125 250 112 78Z"/><rect x="21" y="25" width="54" height="25" rx="12.5" fill="#c2255c"/><text x="48" y="42.5" fill="#fff" font-size="13.5" text-anchor="middle">Ravi</text></g>
+          </svg>
+        </div>
+        <h3>Draw together</h3>
+        <p>Open a whiteboard, or draw on a screen that someone shares. Everyone sees each line while you draw it.</p>
+      </article>
+      <article>
+        <div class="show" aria-hidden="true">
+          <p class="bubble"><small>Mina</small>Can you share your screen?</p>
+          <p class="bubble"><small>Ravi</small>Sure, one second.</p>
+        </div>
+        <h3>Read what they say</h3>
+        <p>Live captions in English. Your own computer makes them, so no other service hears the call.</p>
+      </article>
+      <article>
+        <div class="show" aria-hidden="true">
+          <p class="bubble left"><small>Asha to everyone</small>Here is the plan</p>
+          <p class="bubble right"><small>You to Asha only</small>Looks great!</p>
+        </div>
+        <h3>Write to one, or to all</h3>
+        <p>You choose who gets each message. They are gone after the call.</p>
+      </article>
+      <article class="wide">
+        <div class="show side" aria-hidden="true">
+          <div class="sheet"><p class="found"><b>0:58</b> Mina, can you ask for two <mark>offers</mark> by Friday?</p><p><b>1:24</b> I will renew the contract tomorrow.</p></div>
+          <div class="sheet" id="show-summary"><strong><svg><use href="#i-spark"/></svg>To do</strong><p>Mina: ask for two offers by Friday</p><p>Ravi: renew the contract</p></div>
+        </div>
+        <h3>Never lose what was said</h3>
+        <p>Record a call and find it again by any word. The video stays in your browser, locked to your account.<span id="show-ai"> When you want, AI writes the summary.</span></p>
+      </article>
+      <article class="wide" id="private">
+        <div class="show side" aria-hidden="true">
+          <p class="bubble"><small>What you say</small>See you at five</p>
+          <svg><use href="#i-lock"/></svg>
+          <p class="bubble code"><small>What our server gets</small>9f 2c a1 07 e4 5b d8 36</p>
+        </div>
+        <h3>Nobody else can listen, not even us</h3>
+        <p>Your browser locks video, sound, messages and drawings. Only the people in the call can open them.</p>
+      </article>
+      <article>
+        <div class="show" aria-hidden="true">
+          <div class="pill" id="show-knock"><span class="avatar">RD</span><span class="who"><strong>Ravi Das</strong><span class="quiet">wants to join</span></span><span class="circle tiny go"><svg><use href="#i-check"/></svg></span></div>
+        </div>
+        <h3>You open the door</h3>
+        <p>The link is yours. Others ask first, and you let them in. Up to 8 people fit in a call.</p>
+      </article>
+    </div>
+    <button class="circle huge main" id="google-too" aria-label="Log in and start a call"><svg><use href="#i-video"/></svg></button>
+    <span class="caption">Log in and start a call</span>
+  </section>
 </main>
 
 <main class="page" id="home">
