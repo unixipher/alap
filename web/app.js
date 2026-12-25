@@ -33,6 +33,9 @@ const isMobile = /Android|iPhone|iPad|iPod/.test(navigator.userAgent)
   || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
   || (/Linux/.test(navigator.userAgent) && matchMedia("(pointer: coarse)").matches);
 
+// A phone is too small to draw on. A tablet is big enough, and may have a pen.
+const onlyWatches = isMobile && Math.min(screen.width, screen.height) < 600;
+
 function show(page) {
   document.body.dataset.page = page;
   toggleAccount(false);
@@ -640,7 +643,7 @@ async function openCall(name) {
     },
     connected() {
       worked = true;
-      if (since) setStatus("On the call");
+      if (since) drawCall(); // it said "Reconnecting...", and now how many people there are
     },
     lost() {
       if (!worked && ++lost > 3) {
@@ -961,6 +964,7 @@ $("captions-option").hidden = !canCaption;
 
 // ---------- the whiteboard, and drawing on a shared screen ----------
 //
+// Drawing is for computers and tablets. A phone sees it, and can move around on the whiteboard.
 // board.js loads when someone draws for the first time. A new person asks one of the others what is on the board.
 
 let stage = ""; // "board" while you look at the whiteboard, "screen" while you draw on a shared screen
@@ -972,7 +976,7 @@ const markOf = (publicKey) => publicKey.slice(4, 20); // whose screen it is, the
 
 function loadBoard() {
   loadingBoard ??= import("./board.js").then((loaded) => {
-    loaded.start(sendDrawing, showBoard);
+    loaded.start(sendDrawing, showBoard, onlyWatches);
     return (board = loaded);
   });
   loadingBoard.catch(() => (loadingBoard = null));
@@ -1002,7 +1006,7 @@ async function hearDrawing(from, message) {
   }
   if (message.answer) boardAnswer = null;
   if (message.open) await openStage("board");
-  if (!message.e && !message.p && !message.c) return;
+  if (!message.e && !message.p && !message.c && !message.g) return;
   const loaded = await loadBoard();
   if (call !== mine) return;
   loaded.receive(from, lastPeople.find(({ id }) => id === from)?.name ?? "", message);
@@ -1023,8 +1027,9 @@ function showBoard() {
   const myMark = call?.screen ? markOf(call.lock.publicKey) : null;
   $("board").hidden = !since || stage !== "board";
   $("call").classList.toggle("drawing", Boolean(since && stage));
-  $("draw").hidden = !since || Boolean(stage) || !(big || myMark);
+  $("draw").hidden = onlyWatches || !since || Boolean(stage) || !(big || myMark);
   for (const name of ["open-board", "menu-board"]) $(name).setAttribute("aria-pressed", stage === "board");
+  $("board-option").hidden = onlyWatches && stage !== "board" && !board?.hasBoard(); // nothing to see yet
   if (!board) return;
   board.keepScreens([...sharing.map(({ key }) => markOf(key)), ...(myMark ? [myMark] : [])]);
   if (!since) return board.hide();
@@ -1044,9 +1049,10 @@ for (const name of ["open-board", "menu-board"]) {
     toggleMenu(false);
     if (stage === "board") return openStage("");
     await openStage("board");
-    sendDrawing({ open: true }); // the others see it too
+    if (!onlyWatches) sendDrawing({ open: true }); // the others see it too
   });
 }
+$("call").classList.toggle("looking", onlyWatches);
 whenPressed($("draw"), () => openStage("screen"));
 $("board-close").onclick = () => openStage("");
 

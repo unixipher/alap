@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join as path } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -1267,7 +1268,7 @@ test("everyone draws on the same whiteboard", async ({ context }) => {
   await tool(asha, /^Rectangle/);
   await pull(asha, [450, 200], [600, 300]);
   await tool(ravi, /^Arrow/);
-  await pull(ravi, [200, 400], [500, 420]);
+  await pull(ravi, [200, 325], [500, 340]);
   await tool(ravi, /^Text/);
   await canvas(ravi).click({ position: { x: 620, y: 400 } });
   await ravi.keyboard.type("Hello Asha");
@@ -1287,7 +1288,7 @@ test("everyone draws on the same whiteboard", async ({ context }) => {
   await pull(mina, [820, 200], [820, 380]); // nothing is there
   await expect.poll(() => kinds(mina)).toBe("arrow,pen,rect,text");
   await tool(ravi, /^Eraser/);
-  await pull(ravi, [300, 380], [300, 440]);
+  await pull(ravi, [300, 312], [300, 350]);
   for (const page of [asha, ravi, mina]) await expect.poll(() => kinds(page)).toBe("pen,rect,text");
   await tool(ravi, /^Undo/);
   for (const page of [asha, mina]) await expect.poll(() => kinds(page)).toBe("arrow,pen,rect,text");
@@ -1415,4 +1416,221 @@ test("a phone shows the whole name above the buttons", async ({ context }) => {
   await expect(ravi.locator("#call")).toHaveAttribute("data-view", "grid");
   await expect(ravi.locator(".bar .who")).toBeHidden();
   await expect(ravi.locator(".person:visible .pill", { hasText: "Mrinmoy Halder" })).toBeVisible();
+});
+
+const pageOf = (page) => page.locator("#board-pages");
+
+test("the whiteboard has pages, and everyone turns them together", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  await button(asha, "Whiteboard").click();
+  await expect(pageOf(ravi)).toHaveText("1 / 1");
+  await expect(button(asha, "New page")).toBeDisabled(); // this one is still empty
+  await pull(asha, [150, 200], [400, 300]);
+  await button(asha, "New page").click();
+  for (const page of [asha, ravi]) await expect(pageOf(page)).toHaveText("2 / 2");
+  await tool(ravi, /^Rectangle/);
+  await pull(ravi, [450, 200], [600, 300]);
+  for (const page of [asha, ravi]) await expect.poll(() => kinds(page)).toBe("pen,rect");
+  // Only what is on this page is erased.
+  await button(asha, "Color and line").click();
+  await button(asha, "Erase everything").click();
+  await expect.poll(() => kinds(ravi)).toBe("pen");
+  await button(asha, "Undo").click();
+  await expect.poll(() => kinds(ravi)).toBe("pen,rect");
+  await button(ravi, "Page before").click();
+  await expect(pageOf(asha)).toHaveText("1 / 2");
+
+  // Someone who turns the page does not take your pen away.
+  const { x, y } = await canvas(asha).boundingBox();
+  await tool(asha, /^Pen/);
+  await asha.mouse.move(x + 200, y + 250);
+  await asha.mouse.down();
+  await asha.mouse.move(x + 300, y + 260, { steps: 5 });
+  await button(ravi, "Next page").click();
+  await asha.waitForTimeout(500);
+  await expect(pageOf(asha)).toHaveText("1 / 2");
+  await asha.mouse.move(x + 400, y + 250, { steps: 5 });
+  await asha.mouse.up();
+  await expect(pageOf(asha)).toHaveText("2 / 2");
+  await expect.poll(() => kinds(ravi)).toBe("pen,pen,rect");
+
+  // Someone who comes later is on the same page.
+  const mina = await open(context, "Mina Roy", link);
+  await button(mina, "Join the call").click();
+  await button(asha, "Allow Mina Roy").click();
+  await expect(pageOf(mina)).toHaveText("2 / 2");
+  await expect.poll(() => kinds(mina)).toBe("pen,pen,rect");
+});
+
+test("a phone sees what is drawn, but cannot draw", async ({ context, browser }) => {
+  const [asha, link] = await start(context);
+  const phone = await browser.newContext({
+    baseURL: "http://localhost:5174", permissions: ["camera", "microphone"], viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true,
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  });
+  await phone.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  const ravi = await join(phone, asha, link, "Ravi Das");
+  await button(ravi, "Reactions and more").click();
+  await expect(ravi.locator("#board-option")).toBeHidden(); // nothing to see yet
+  await ravi.keyboard.press("Escape");
+  await button(asha, "Whiteboard").click();
+  await pull(asha, [150, 200], [400, 300]);
+  await expect(canvas(ravi)).toBeVisible();
+  await expect.poll(() => kinds(ravi)).toBe("pen");
+  await expect(ravi.locator("#board-row")).toBeHidden();
+  await pull(ravi, [100, 200], [200, 300]); // this moves the board
+  await ravi.keyboard.press("Delete");
+  await asha.waitForTimeout(500);
+  for (const page of [asha, ravi]) expect(await kinds(page)).toBe("pen");
+  // Pages: a phone follows, and looks back only for itself.
+  await button(asha, "New page").click();
+  await expect(pageOf(ravi)).toHaveText("2 / 2");
+  await expect(button(ravi, "New page")).toBeHidden();
+  await button(ravi, "Page before").click();
+  await expect(pageOf(ravi)).toHaveText("1 / 2");
+  await asha.waitForTimeout(500);
+  await expect(pageOf(asha)).toHaveText("2 / 2");
+  // It can close the board and look again.
+  await button(ravi, "Reactions and more").click();
+  await button(ravi, "Whiteboard").click();
+  await expect(canvas(ravi)).toHaveCount(0);
+
+  // On a shared screen, too
+  await asha.evaluate(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
+    const draw = canvas.getContext("2d");
+    setInterval(() => { draw.fillStyle = `hsl(${Date.now() / 20} 30% 80%)`; draw.fillRect(0, 0, 1280, 720); }, 30);
+    navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(30);
+  });
+  await button(asha, "Share your screen").click();
+  await expect(ravi.locator(".person.main.screen")).toBeVisible();
+  await button(asha, "Draw on the screen").click();
+  await pull(asha, [200, 150], [400, 250]);
+  await expect(canvas(ravi)).toBeVisible();
+  await expect(button(ravi, "Draw on the screen")).toBeHidden();
+  await phone.close();
+});
+
+test("a tablet draws, and with a pen your hand does not", async ({ context, browser }) => {
+  const [asha, link] = await start(context);
+  const tablet = await browser.newContext({
+    baseURL: "http://localhost:5174", permissions: ["camera", "microphone"], viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true,
+    userAgent: "Mozilla/5.0 (iPad; CPU OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1",
+  });
+  await tablet.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  const ravi = await join(tablet, asha, link, "Ravi Das");
+  await button(ravi, "Whiteboard").click();
+  await expect(canvas(asha)).toBeVisible();
+  await expect(ravi.locator("#board-row")).toBeVisible();
+  const { x, y } = await canvas(ravi).boundingBox();
+  const line = await tablet.newCDPSession(ravi);
+  const touch = (type, ...points) => line.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([px, py], id) => ({ x: x + px, y: y + py, id })) });
+  const pen = (type, px, py) => line.send("Input.dispatchMouseEvent", { type, x: x + px, y: y + py, button: "left", buttons: type === "mouseReleased" ? 0 : 1, pointerType: "pen", clickCount: 1 });
+  const zoom = () => ravi.locator("#board-percent").innerText();
+
+  // A finger draws
+  await touch("touchStart", [200, 200]);
+  await touch("touchMove", [260, 230]);
+  await touch("touchMove", [320, 260]);
+  await touch("touchEnd");
+  for (const page of [ravi, asha]) await expect.poll(() => kinds(page)).toBe("pen");
+  // Two fingers zoom, and leave nothing behind
+  await touch("touchStart", [300, 300]);
+  await touch("touchStart", [300, 300], [400, 300]);
+  await touch("touchMove", [250, 300], [450, 300]);
+  await touch("touchEnd");
+  await expect.poll(zoom).not.toBe("100%");
+  await expect.poll(() => kinds(asha)).toBe("pen");
+
+  // The pen draws, also when a hand touches the glass meanwhile
+  await pen("mousePressed", 300, 400);
+  await pen("mouseMoved", 340, 420);
+  await touch("touchStart", [500, 600]);
+  await touch("touchMove", [520, 640]);
+  await pen("mouseMoved", 400, 430);
+  await touch("touchEnd");
+  await pen("mouseMoved", 460, 440);
+  await pen("mouseReleased", 460, 440);
+  for (const page of [ravi, asha]) await expect.poll(() => kinds(page)).toBe("pen,pen");
+  // Now a finger only moves the board
+  await touch("touchStart", [200, 500]);
+  await touch("touchMove", [300, 560]);
+  await touch("touchEnd");
+  await ravi.waitForTimeout(400);
+  for (const page of [ravi, asha]) expect(await kinds(page)).toBe("pen,pen");
+  expect((await drawn(ravi)).at(-1).points).toBeGreaterThanOrEqual(8); // the whole stroke
+  await tablet.close();
+});
+
+// The server for tests must run with SUMMARY_URL=http://127.0.0.1:5191 and any NVDIA_API_KEY, so nothing goes to NVIDIA.
+test("AI sums up a recorded call without the names, and only its own account can read it", async ({ context }) => {
+  const heard = [];
+  let answer = null;
+  const service = createServer(async (ask, reply) => {
+    let body = "";
+    for await (const piece of ask) body += piece;
+    heard.push(JSON.parse(body).messages[1].content);
+    await new Promise((done) => setTimeout(done, 700));
+    reply.writeHead(answer ? 200 : 500, { "content-type": "application/json" });
+    reply.end(JSON.stringify({ choices: [{ message: { content: answer } }] }));
+  });
+  await new Promise((done) => service.listen(5191, "127.0.0.1", done));
+  try {
+    let asha = await open(context, "Nora Sen");
+    await expect.poll(() => asha.evaluate(async () => {
+      const { newRecording } = await import("/recordings.js");
+      try {
+        await newRecording({ room: "", names: ["Will Das"], at: Date.now(), seconds: 9, type: "video/webm", size: 1, lines: [
+          { at: 0, name: "Nora Sen", text: "Hi Will, will you call the printer?" },
+          { at: 4, name: "Will Das", text: "Yes nora, <b>tomorrow</b>." },
+        ] }).save(null);
+        return true;
+      } catch { return false; }
+    })).toBe(true);
+    asha = await open(context, "Nora Sen");
+    const watch = (page) => page.getByRole("button", { name: /^Watch the recording/ }).click();
+    await watch(asha);
+    await expect(asha.getByText(/AI by NVIDIA reads the transcript/)).toBeVisible();
+    expect(heard).toEqual([]); // nothing leaves before the button is pressed
+
+    // The service is broken
+    await button(asha, "Make a summary").click();
+    await expect(asha.getByText("Writing the summary...")).toBeVisible();
+    await expect(button(asha, "Make a summary")).toBeDisabled();
+    await expect(asha.getByText("The summary did not work. Please try again.")).toBeVisible();
+
+    answer = JSON.stringify({ summary: "Person 2 calls the <b>printer</b>.", todos: [{ who: "Person 2", what: "Call the printer for Person 1" }] });
+    await button(asha, "Make a summary").click();
+    const text = asha.locator("#summary-text");
+    await expect(text).toContainText("Will Das calls the <b>printer</b>.");
+    await expect(text.getByRole("listitem")).toHaveText(["Will Das: Call the printer for Nora Sen"]);
+    await expect(text.getByRole("heading")).toHaveText(["To do"]); // no empty lists
+    expect(heard.at(-1)).toBe("<transcript>\nPerson 1: Hi Person 2, will you call the printer?\nPerson 2: Yes Person 1, <b>tomorrow</b>.\n</transcript>");
+
+    // Locked on the disk, and still there later
+    expect((await onDisk(asha)).text).not.toContain("printer");
+    expect(await asha.evaluate(async () => {
+      const [call] = await new Promise((done) => (indexedDB.open("alap").onsuccess = ({ target }) =>
+        (target.result.transaction("calls").objectStore("calls").getAll().onsuccess = ({ target }) => done(target.result))));
+      return new TextDecoder("latin1").decode(call.summary.data).includes("printer");
+    })).toBe(false);
+    asha = await open(context, "Nora Sen");
+    await watch(asha);
+    await expect(asha.locator("#summary-text")).toContainText("Will Das calls");
+    await expect(button(asha, "Make a new summary")).toBeEnabled();
+    expect(heard.length).toBe(2);
+
+    // Others cannot use our server for this
+    const ask = (headers, data = "Person 1: Hi") => context.request.post("/summary", { headers, data });
+    expect((await ask({})).status()).toBe(403);
+    expect((await ask({ origin: "https://evil.com", authorization: "Bearer x" })).status()).toBe(403);
+    const ours = { origin: "http://localhost:5174", authorization: "Bearer Someone Else", "content-type": "text/plain" };
+    expect((await ask(ours, "x".repeat(300_500))).status()).toBe(413);
+    expect((await ask(ours, "x".repeat(400_000))).status()).toBe(413);
+    expect((await ask(ours, " ")).status()).toBe(400);
+    expect(heard.length).toBe(2);
+  } finally {
+    service.close();
+  }
 });

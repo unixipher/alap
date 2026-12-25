@@ -3,6 +3,7 @@
 mod login;
 mod media;
 mod rooms;
+mod summary;
 
 use std::{
     env,
@@ -19,7 +20,7 @@ use aws_lc_rs::{hmac, rand};
 use axum::{
     Json, Router,
     extract::{
-        State, WebSocketUpgrade,
+        DefaultBodyLimit, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
@@ -31,6 +32,7 @@ use media::Command;
 use rooms::{Ask, Entry, MAX_CHAT, MAX_DRAW, MAX_KEY, Person, Rooms, Tell, is_code};
 use serde::Deserialize;
 use serde_json::json;
+use summary::{MAX_TRANSCRIPT, Summaries, Summary};
 use tokio::{
     sync::mpsc::{UnboundedSender, unbounded_channel},
     time::{Instant, interval, timeout},
@@ -51,6 +53,7 @@ struct App {
     clerk_key: Option<String>,
     recording_secret: Option<String>,
     login: Option<Login>,
+    summaries: Option<Summaries>,
     next_connection: AtomicU64,
 }
 
@@ -76,7 +79,7 @@ async fn main() {
         format!("{bytes:?}")
     });
     let media = start_media();
-    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, clerk_key, recording_secret, login, next_connection: AtomicU64::new(1) });
+    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, clerk_key, recording_secret, login, summaries: Summaries::new(), next_connection: AtomicU64::new(1) });
 
     let minute = app.clone();
     tokio::spawn(async move {
@@ -94,6 +97,7 @@ async fn main() {
         .route("/ws", get(connect))
         .route("/settings.json", get(settings))
         .route("/recording-key", post(recording_key))
+        .route("/summary", post(summary).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT + 1000)))
         .fallback_service(
             ServeDir::new(web)
                 .append_index_html_on_directories(false)
@@ -133,21 +137,32 @@ fn own_ip() -> Option<IpAddr> {
 }
 
 async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
-    Json(json!({ "clerkKey": app.clerk_key }))
+    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.summaries.is_some() }))
 }
 
 /// Recordings stay in the browser, locked with this key. We give it only to the account that made them, so nobody
 /// else who uses that browser can open them. We never get the recordings.
 async fn recording_key(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Vec<u8>, StatusCode> {
-    let text = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok()).unwrap_or_default();
     let secret = app.recording_secret.as_deref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    Ok(key_of(secret, &who_asks(&app, &headers).await?))
+}
+
+/// The account that sends this, from our own website
+async fn who_asks(app: &App, headers: &HeaderMap) -> Result<String, StatusCode> {
+    let text = |name| headers.get(name).and_then(|value: &HeaderValue| value.to_str().ok()).unwrap_or_default();
     let origin = text(header::ORIGIN);
     if origin.split_once("://").map(|(_, host)| host) != Some(text(header::HOST)) {
         return Err(StatusCode::FORBIDDEN);
     }
     let token = text(header::AUTHORIZATION).strip_prefix("Bearer ").unwrap_or_default();
-    let user = check(&app, token, origin).await.ok_or(StatusCode::UNAUTHORIZED)?;
-    Ok(key_of(secret, &user))
+    check(app, token, origin).await.ok_or(StatusCode::UNAUTHORIZED)
+}
+
+/// Someone pressed the button to sum up a recorded call. The body is its transcript.
+async fn summary(State(app): State<Arc<App>>, headers: HeaderMap, transcript: String) -> Result<Json<Summary>, StatusCode> {
+    let summaries = app.summaries.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    let user = who_asks(&app, &headers).await?;
+    summaries.make(&user, &transcript).await.map(Json)
 }
 
 /// Always the same key for the same account. It changes when the secret changes, and then old recordings stay locked.

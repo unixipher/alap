@@ -204,6 +204,15 @@ header {
 #player:fullscreen { padding: 1rem; background: #0e1214; }
 #player:fullscreen #recorded { border-radius: 0; }
 #said { display: flex; flex-direction: column; min-height: 0; padding: 1rem; border: 1px solid var(--line); border-radius: 1.75rem; }
+#summary { flex: none; max-height: 60%; overflow-y: auto; margin-bottom: 0.8rem; padding-bottom: 0.8rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#summary .row { gap: 0.5rem; }
+#summary h2 { flex: 1; }
+#summary h3 { margin: 0.8rem 0 0.2rem; font-size: 1rem; font-weight: 500; }
+#summary p { margin: 0.4rem 0 0; }
+#summary ul { margin: 0; padding-left: 1.2rem; }
+#summary li { margin-top: 0.25rem; }
+#summary .quiet { font-size: 0.85rem; }
+#make-summary.busy { animation: wait 0.9s ease-in-out infinite alternate; }
 #transcript { flex: 1; min-height: 0; overflow-y: auto; margin: 0.5rem 0 0; padding: 0; list-style: none; }
 #transcript li { padding: 0.5rem 0.7rem; border-radius: 1rem; overflow-wrap: anywhere; }
 #transcript li.now { background: var(--soft); }
@@ -212,7 +221,9 @@ header {
 #transcript strong { font-weight: 500; }
 #no-transcript { margin-top: 0.6rem; font-size: 0.95rem; }
 @media (max-width: 50rem) {
-  #watching { grid-template: minmax(0, 1.2fr) minmax(0, 1fr) / minmax(0, 1fr); }
+  #watching { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); }
+  #said { overflow-y: auto; }
+  #summary, #transcript { flex: none; max-height: none; overflow: visible; } /* one long page, as there is little room */
 }
 
 /* ---------- call ---------- */
@@ -362,7 +373,7 @@ header {
 #board { grid-area: 1 / 1 / 2 / -1; position: relative; overflow: hidden; border-radius: var(--round); background: var(--panel); }
 .person.screen { container-type: size; }
 .notes { position: absolute; inset: 0; margin: auto; width: min(100cqw, 100cqh * var(--shape, 1.78)); aspect-ratio: var(--shape, 1.78); }
-#board-picture { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+#board-picture { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
 #board-picture.off { pointer-events: none; }
 #board-picture[data-tool="hand"] { cursor: grab; }
 #board-picture[data-tool="select"] { cursor: default; }
@@ -383,13 +394,16 @@ header {
 [data-thick] i { width: 1.2rem; height: 2px; border-radius: 9px; background: currentColor; }
 [data-thick="1"] i { height: 4px; }
 [data-thick="2"] i { height: 7px; }
-#board-zoom { grid-row: 4; place-self: end start; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
-#board-percent { min-width: 2.8rem; text-align: center; }
+#board-zoom { grid-row: 4; place-self: end start; margin-bottom: 5.2rem; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+@media (min-width: 100rem) { :not(.chatting) > #call #board-zoom { margin-bottom: 0; } } /* beside the buttons of the call */
+#board-percent, #board-pages { min-width: 2.8rem; text-align: center; white-space: nowrap; }
+#board-out { margin-left: 0.4rem; }
+.looking #open-board { display: none; }
+#call.looking[data-state="talking"] #board-option { display: flex; }
 #board-option { display: none; }
 #call:not([data-state="talking"]) #open-board { display: none; }
 #open-board[aria-pressed="true"] { background: var(--orange-text); color: var(--panel); }
 .drawing .top { max-width: 15rem; }
-@media (max-width: 84rem) { #board-zoom { margin-bottom: 5.2rem; } }
 /* On a small page the tools are just above the buttons of the call, where a thumb reaches them. */
 @media (max-width: 72rem) {
   .drawing .top { max-width: 55%; }

@@ -99,6 +99,17 @@ export function newRecording(info) {
   };
 }
 
+// A summary has its own place, so making one never writes the rest again.
+export async function saveSummary(id, summary) {
+  const mine = account;
+  if (!mine) throw new Error("Log in with the account that recorded this");
+  const locked = await lock(mine, `${id} summary`, words.encode(JSON.stringify(summary)));
+  await change((calls) => {
+    // It may be deleted by now, or belong to someone else who logged in meanwhile
+    calls.get(id).onsuccess = ({ target }) => target.result?.owner === mine.owner && calls.put({ ...target.result, summary: locked });
+  });
+}
+
 export const remove = (id) => change((calls, pieces) => {
   calls.delete(id);
   pieces.delete(IDBKeyRange.bound([id], [id, []]));
@@ -111,9 +122,10 @@ export async function list() {
   const mine = account;
   if (!mine) return [];
   const calls = (await database()).transaction("calls").objectStore("calls");
-  const found = await Promise.all((await answer(calls.index("owner").getAll(mine.owner))).map(async ({ id, about }) => {
+  const found = await Promise.all((await answer(calls.index("owner").getAll(mine.owner))).map(async ({ id, about, summary }) => {
+    const read = async (place, locked) => JSON.parse(new TextDecoder().decode(await open(mine, `${id} ${place}`, locked)));
     try {
-      return { ...JSON.parse(new TextDecoder().decode(await open(mine, `${id} about`, about))), id };
+      return { ...(await read("about", about)), id, summary: summary && (await read("summary", summary).catch(() => null)) };
     } catch (error) {
       console.warn("Could not open a recording", error);
     }

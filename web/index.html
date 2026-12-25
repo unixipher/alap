@@ -78,6 +78,8 @@
   <symbol id="i-dash" viewBox="0 0 24 24"><path d="M2 12h4M10 12h4M18 12h4"/></symbol>
   <symbol id="i-front" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 20h16"/></symbol>
   <symbol id="i-behind" viewBox="0 0 24 24"><path d="M12 9v12M7 16l5 5 5-5M4 4h16"/></symbol>
+  <symbol id="i-page" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9ZM13 3v6h6M12 12v6M9 15h6"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9ZM19 3v4M17 5h4M19 17v4M17 19h4"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
@@ -164,6 +166,15 @@
       </div>
     </div>
     <section id="said">
+      <div id="summary" hidden>
+        <div class="row">
+          <h2>Summary</h2>
+          <button class="circle small" id="copy-summary" aria-label="Copy the summary" title="Copy the summary"><svg><use href="#i-copy"/></svg></button>
+          <button class="circle small" id="make-summary"><svg><use href="#i-spark"/></svg></button>
+        </div>
+        <div id="summary-text"></div>
+        <p class="quiet" id="summary-note" role="status"></p>
+      </div>
       <div class="row"><h2>Transcript</h2><button class="circle small" id="save-transcript" aria-label="Save the transcript as a file"><svg><use href="#i-save"/></svg></button></div>
       <p class="quiet" id="no-transcript">Nothing was written down. Captions must be on while you record.</p>
       <ol id="transcript"></ol>
@@ -234,6 +245,10 @@
       <button class="circle" id="board-delete" aria-label="Erase it" title="Erase it"><svg><use href="#i-delete"/></svg></button>
     </div>
     <div class="pill" id="board-zoom">
+      <button class="circle" id="board-before" aria-label="Page before" title="Page before"><svg><use href="#i-back"/></svg></button>
+      <span id="board-pages" aria-label="Page"></span>
+      <button class="circle" id="board-next" aria-label="Next page" title="Next page"><svg><use href="#i-arrow"/></svg></button>
+      <button class="circle" id="board-new" aria-label="New page" title="New page"><svg><use href="#i-page"/></svg></button>
       <button class="circle" id="board-out" aria-label="Smaller" title="Smaller"><svg><use href="#i-minus"/></svg></button>
       <span id="board-percent"></span>
       <button class="circle" id="board-in" aria-label="Bigger" title="Bigger"><svg><use href="#i-plus"/></svg></button>

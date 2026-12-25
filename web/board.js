@@ -4,6 +4,7 @@
 // { id, v, r, z, t, c, b, x, y, w, h }  v counts the changes. When two people change something at once, the higher v
 //                                       wins, then the higher r (random), so everyone ends up with the same board.
 //   t: rect, diamond, oval, line, arrow, pen, text   c: color   b: how thick   z: what is in front
+//   g: the page, when it is not the first
 //   f: filled   d: dashed   p: points of a pen [x, y, x, y, ...]   k: text   s: on whose screen it is   gone: erased
 
 import { hueOf } from "./paint.js";
@@ -19,6 +20,7 @@ const MOST = 4000; // things on a board
 const POINTS = 1200; // in one stroke. A longer one goes on as a new stroke.
 const MOST_PIXELS = 2_000_000; // 8 MB
 const UNDO = 100;
+const PAGES = 50;
 const WIDE = 1000; // a shared screen is this wide for everyone, whatever the size of their window
 const FAR = 1e6;
 const FONT = '"DM Sans", system-ui, sans-serif';
@@ -33,6 +35,7 @@ const things = new Map();
 let sorted = null;
 let changed = () => {};
 
+const isPage = (n) => Number.isInteger(n) && n >= 1 && n <= PAGES;
 const isNumber = (n) => Number.isFinite(n) && Math.abs(n) <= FAR;
 
 // Others may send anything, so take only what we know.
@@ -44,6 +47,7 @@ function clean(one) {
   const good = { id, v, r, z: one.z, t: one.t, x: one.x, y: one.y, w: one.w, h: one.h, c: COLORS[one.c] ? one.c : 0, b: THICK[one.b] ? one.b : 1 };
   if (one.f) good.f = 1;
   if (one.d) good.d = 1;
+  if (isPage(one.g) && one.g > 1) good.g = one.g;
   if (typeof one.s === "string") good.s = one.s.slice(0, 20);
   if (one.t === "text") good.k = String(one.k ?? "").slice(0, 2000);
   if (one.t === "pen") {
@@ -62,15 +66,17 @@ function list() {
   sorted ??= [...things.values()].filter(({ gone }) => !gone).sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1));
   return sorted;
 }
-const here = () => list().filter(({ s }) => (s ?? "") === place);
+// What you see now: a page, or the notes on a screen
+const here = () => list().filter(({ s, g }) => (s ?? "") === place && (place || (g ?? 1) === page));
 
 export const isEmpty = () => !list().length;
+export const hasBoard = () => pages > 1 || list().some(({ s }) => !s);
 // Something to see on this screen, also when someone only points at it
 export const hasNotes = (screen) => list().some(({ s }) => s === screen) || [...others.values()].some(({ s }) => s === screen);
 export const everything = () => [...things.values()];
 
 // Changes from someone else
-export function receive(from, name, { e: changes = [], p: more = [], c: pointer } = {}) {
+export function receive(from, name, { e: changes = [], p: more = [], c: pointer, g: turned } = {}) {
   for (const raw of Array.isArray(changes) ? changes : []) {
     const one = clean(raw);
     const old = one && things.get(one.id);
@@ -90,7 +96,18 @@ export function receive(from, name, { e: changes = [], p: more = [], c: pointer 
     fit(one);
   }
   if (Array.isArray(pointer) && isNumber(pointer[0]) && isNumber(pointer[1])) point(from, name, pointer);
+  if (Array.isArray(turned) && isPage(turned[0]) && isPage(turned[1])) {
+    const [next, all, v, r] = turned;
+    pages = Math.max(pages, all, next);
+    // When two people turn the page at once, everyone takes the same one.
+    if (v > turn.v || (v === turn.v && r > turn.r)) {
+      turn = { v, r };
+      goTo(next);
+    }
+  }
+  for (const { g } of list()) if (g > pages) pages = g;
   changed();
+  drawTools();
   if (changes?.length) follow();
   draw();
 }
@@ -107,12 +124,15 @@ let send = () => {};
 let news = new Map(); // changed things
 let points = []; // the next points of strokes
 let pointer = null;
+let turnedTo = null;
 let parcels = []; // { to, left } whole boards
 let last = 0;
 let timer = 0;
 let parcelNext = false;
 
-function tell({ e = [], p = [], c }) {
+function tell({ e = [], p = [], c, g }) {
+  if (onlyLook) return;
+  if (g) turnedTo = g;
   for (const one of e) news.set(one.id, one);
   points.push(...p);
   if (c) pointer = c;
@@ -121,7 +141,7 @@ function tell({ e = [], p = [], c }) {
 
 // `to` is one person, or nobody for everyone.
 export function sendAll(to) {
-  parcels.push({ to, left: everything() });
+  parcels.push({ to, left: everything(), g: to && [page, pages, turn.v, turn.r] });
   plan();
 }
 
@@ -144,13 +164,14 @@ function take(all) {
 function sendNext() {
   timer = 0;
   last = Date.now();
-  const hasNews = news.size || points.length || pointer;
+  const hasNews = news.size || points.length || pointer || turnedTo;
   if (parcels.length && (parcelNext || !hasNews)) {
     const [parcel] = parcels;
     const e = take(parcel.left);
     parcel.left = parcel.left.slice(e.length);
     if (!parcel.left.length) parcels.shift();
-    if (e.length) send({ e }, parcel.to);
+    if (e.length || parcel.g) send({ e, ...(parcel.g && { g: parcel.g }) }, parcel.to);
+    delete parcel.g;
     parcelNext = false;
   } else if (hasNews) {
     const message = { e: take(news.values()) };
@@ -160,7 +181,8 @@ function sendNext() {
       points = [];
     }
     if (pointer) message.c = pointer;
-    pointer = null;
+    if (turnedTo) message.g = turnedTo;
+    pointer = turnedTo = null;
     send(message);
     parcelNext = true;
   }
@@ -183,9 +205,13 @@ export function clear() {
   news.clear();
   points = [];
   parcels = [];
-  pointer = null;
-  board = { x: 0, y: 0, zoom: 1 };
+  pointer = turnedTo = waitingTurn = null;
+  view = board = { x: 0, y: 0, zoom: 1 };
   moves = false;
+  page = pages = 1;
+  turn = { v: 0, r: 0 };
+  views.clear();
+  hasPen = false;
 }
 
 // ---------- changing things, and undo ----------
@@ -217,6 +243,8 @@ function goBack(from, to) {
   const last = from.pop();
   if (!last) return;
   const other = new Map();
+  const [first] = [...last].map(([id, old]) => old ?? things.get(id)).filter((one) => one && !one.gone);
+  if (first && !first.s && !place && (first.g ?? 1) !== page) turnTo(first.g ?? 1); // show what changes
   for (const [id, old] of last) {
     const now = things.get(id);
     if (!now) continue;
@@ -239,7 +267,9 @@ function add(now) {
   const one = { id: random().toString(36) + random().toString(36), v: 0, r: 0, z: top + 1, c: style.c, b: style.b, x: 0, y: 0, w: 0, h: 0, fresh: true, ...now };
   if (style.f && ["rect", "diamond", "oval"].includes(one.t)) one.f = 1;
   if (style.d && one.t !== "text") one.d = 1;
+  delete one.g;
   if (place) one.s = place;
+  else if (page > 1) one.g = page;
   return change(one, {});
 }
 
@@ -445,10 +475,10 @@ const others = new Map(); // id -> { name, x, y, s, laser, trail, at }
 const STAY = 3000;
 const TRAIL = 900;
 
-function point(from, name, [x, y, laser, s]) {
+function point(from, name, [x, y, laser, s, g]) {
   const old = others.get(from);
   const trail = laser ? [...(old?.trail ?? []), [x, y, Date.now()]].slice(-60) : [];
-  others.set(from, { name, x, y, s: typeof s === "string" ? s : "", laser: Boolean(laser), trail, at: Date.now() });
+  others.set(from, { name, x, y, s: typeof s === "string" ? s : "", laser: Boolean(laser), trail, g: g ?? 1, at: Date.now() });
 }
 
 function drawPointers() {
@@ -457,7 +487,7 @@ function drawPointers() {
   for (const [id, one] of others) {
     if (now - one.at > STAY) { others.delete(id); setTimeout(changed); continue; }
     again = true;
-    if (one.s !== place) continue;
+    if (one.s !== place || (!place && one.g !== page)) continue;
     if (one.laser) {
       one.trail = one.trail.filter(([, , at]) => now - at < TRAIL);
       pen.strokeStyle = "#e03131";
@@ -576,7 +606,7 @@ function zoomTo(zoom, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
 // Until you draw or move the board yourself, it shows everything that is on it, also on a small phone.
 let moves = false;
 function follow() {
-  if (place || moves || !host || !canvas.width || isEmpty()) return;
+  if (place || moves || !host || !canvas.width || !here().length) return;
   const { left, top, right, bottom } = around(here());
   const [width, height] = [canvas.clientWidth / view.zoom, canvas.clientHeight / view.zoom];
   if (left < view.x || top < view.y || right > view.x + width || bottom > view.y + height) showAll(1);
@@ -596,14 +626,59 @@ function showAll(most = 1.5) {
   draw();
 }
 
+// ---------- pages ----------
+//
+// Everyone turns the page together. A phone only looks, and turns it just for itself.
+
+let page = 1;
+let pages = 1;
+let turn = { v: 0, r: 0 }; // counts the turns
+let waitingTurn = null; // someone turned the page while you draw or write
+const views = new Map(); // page -> where you were on it
+
+function goTo(next) {
+  if (hand || writing) return (waitingTurn = next);
+  waitingTurn = null;
+  pages = Math.max(pages, next);
+  if (next === page) return drawTools();
+  const now = place ? board : view;
+  if (moves) views.set(page, now);
+  page = next;
+  const then = views.get(page) ?? { x: 0, y: 0, zoom: 1 };
+  moves = views.has(page);
+  if (place) board = then;
+  else view = then;
+  chosen.clear();
+  follow();
+  drawTools();
+  draw();
+}
+const catchUp = () => waitingTurn && goTo(waitingTurn);
+
+function turnTo(next) {
+  if (!isPage(next) || place) return;
+  stopWriting();
+  goTo(next);
+  if (onlyLook) return;
+  turn = { v: turn.v + 1, r: random() };
+  tell({ g: [page, pages, turn.v, turn.r] });
+}
+
+// An empty page at the end is as good as a new one.
+const lastIsEmpty = () => !list().some(({ s, g }) => !s && (g ?? 1) === pages);
+const addPage = () => turnTo(lastIsEmpty() ? pages : pages + 1);
+
 // ---------- your hand ----------
 
 let tool = "pen";
+let onlyLook = false; // phones
 const style = { c: 0, b: 1, f: false, d: false };
 const chosen = new Set();
 const chosenThings = () => here().filter(({ id }) => chosen.has(id));
 let frame = null; // the box you pull around things
 let hand = null; // what the pointer does now: { move(x, y), end() }
+let owner = null; // the pointer that does it
+let hasPen = false; // then only the pen draws, so your hand can rest on the glass, and fingers move the board
 const fingers = new Map();
 let pinch = null;
 let space = false;
@@ -683,7 +758,7 @@ const starts = {
     return { move: rub };
   },
   laser(x, y) {
-    const show = (nx, ny) => point("me", "", [nx, ny, 1, place]);
+    const show = (nx, ny) => point("me", "", [nx, ny, 1, place, page]);
     show(x, y);
     return { move: show };
   },
@@ -775,6 +850,12 @@ canvas.onpointerdown = (event) => {
   event.preventDefault();
   moves = true;
   canvas.setPointerCapture(event.pointerId);
+  if (event.pointerType === "pen") {
+    hasPen = true;
+    if (hand && fingers.has(owner)) drop(); // your hand was there first
+    fingers.clear();
+    pinch = null;
+  } else if (event.pointerType === "touch" && hand && !fingers.has(owner)) return; // your hand, while the pen draws
   if (writing) return stopWriting();
   $("board-style").hidden = true;
   if (event.pointerType === "touch") {
@@ -789,12 +870,14 @@ canvas.onpointerdown = (event) => {
   }
   if (hand) return;
   if (list().length >= MOST && !["select", "hand", "eraser", "laser"].includes(tool)) return;
-  const now = event.button === 1 || space ? "hand" : tool;
+  const byFinger = event.pointerType === "touch" && hasPen && tool !== "select";
+  const now = event.button === 1 || space || byFinger ? "hand" : tool;
+  owner = event.pointerId;
   hand = starts[now](...at(event), event);
   draw();
 };
 canvas.onpointermove = (event) => {
-  if (!active) return;
+  if (!active || (hand && event.pointerId !== owner && !pinch)) return;
   if (fingers.has(event.pointerId)) fingers.set(event.pointerId, [event.clientX, event.clientY]);
   if (pinch && fingers.size === 2) {
     const [[ax, ay], [bx, by]] = [...fingers.values()];
@@ -807,7 +890,7 @@ canvas.onpointermove = (event) => {
   const all = hand?.move ? event.getCoalescedEvents?.() ?? [] : [];
   for (const one of all.length && tool === "pen" ? all : [event]) hand?.move?.(...at(one), one);
   const [x, y] = at(event);
-  pointAt = [round(x), round(y), hand && tool === "laser" ? 1 : 0, place];
+  pointAt = [round(x), round(y), hand && tool === "laser" ? 1 : 0, place, page];
   tick();
   if (hand) draw();
   else canvas.style.cursor = tool === "select" ? (find(x, y) ? "move" : "default") : "";
@@ -824,10 +907,12 @@ function tick() {
 canvas.onpointerup = canvas.onpointercancel = (event) => {
   fingers.delete(event.pointerId);
   if (pinch) { if (!fingers.size) pinch = null; return; }
+  if (hand && event.pointerId !== owner) return;
   const old = hand;
   hand = null;
   old?.end?.();
   finish();
+  catchUp();
   draw();
 };
 // A second finger came, so the first one did not want to draw.
@@ -924,6 +1009,7 @@ function stopWriting() {
     setTool("select");
   }
   finish();
+  catchUp();
   draw();
 }
 
@@ -989,7 +1075,7 @@ function save() {
   for (const one of all) paint(p, one, "#1f2629");
   paper.toBlob((blob) => {
     const href = URL.createObjectURL(blob);
-    Object.assign(document.createElement("a"), { href, download: "Alap whiteboard.png" }).click();
+    Object.assign(document.createElement("a"), { href, download: `Alap whiteboard ${page}.png` }).click();
     setTimeout(() => URL.revokeObjectURL(href), 10_000);
     paper.width = paper.height = 0;
   });
@@ -1009,11 +1095,17 @@ function drawTools() {
   $("board-chosen").hidden = tool !== "select" || !chosen.size;
   // A shared screen stays where it is.
   for (const name of ["board-zoom", "board-save", "board-hand"]) $(name).hidden = Boolean(place);
+  $("board-row").hidden = onlyLook;
+  $("board-pages").textContent = `${page} / ${pages}`;
+  $("board-before").disabled = page <= 1;
+  $("board-next").disabled = page >= pages;
+  $("board-new").hidden = onlyLook;
+  $("board-new").disabled = page === pages && (lastIsEmpty() || pages >= PAGES);
   $("board-percent").textContent = `${Math.round(view.zoom * 100)}%`;
 }
 
 const onKey = (event) => {
-  if (!active || event.target.closest?.("input, textarea, select, [role=combobox], #menu, #chat")) return;
+  if (!active || onlyLook || event.target.closest?.("input, textarea, select, [role=combobox], #menu, #chat")) return;
   const key = event.key.toLowerCase();
   const does = () => { event.preventDefault(); draw(); };
   if (event.ctrlKey || event.metaKey) {
@@ -1026,6 +1118,11 @@ const onKey = (event) => {
     return does();
   }
   if (event.altKey) return;
+  if (key === "pageup" || key === "pagedown") {
+    const next = page + (key === "pageup" ? -1 : 1);
+    if (next <= pages) turnTo(next);
+    return does();
+  }
   if (key === " " && !event.target.closest?.("button, a")) { space = true; canvas.style.cursor = "grab"; return does(); }
   if (key === "delete" || key === "backspace") { eraseChosen(); return does(); }
   if (key === "escape") { chosen.clear(); $("board-style").hidden = true; drawTools(); return draw(); }
@@ -1042,7 +1139,9 @@ document.addEventListener("keydown", onKey);
 document.addEventListener("keyup", ({ key }) => key === " " && ((space = false), (canvas.style.cursor = "")));
 
 // `sendIt(message, to)` brings something to the others. `onChange` hears when they change something.
-export function start(sendIt, onChange) {
+// With `look`, you see everything and can move around, but not draw.
+export function start(sendIt, onChange, look) {
+  onlyLook = look;
   send = sendIt;
   changed = onChange;
   const tools = $("board-tools");
@@ -1067,6 +1166,9 @@ export function start(sendIt, onChange) {
   $("board-save").onclick = save;
   $("board-in").onclick = () => (moves = true) && zoomTo(view.zoom * 1.25);
   $("board-out").onclick = () => (moves = true) && zoomTo(view.zoom / 1.25);
+  $("board-before").onclick = () => turnTo(page - 1);
+  $("board-next").onclick = () => turnTo(page + 1);
+  $("board-new").onclick = addPage;
   $("board-all").onclick = () => showAll();
-  setTool("pen");
+  setTool(look ? "hand" : "pen");
 }

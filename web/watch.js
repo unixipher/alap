@@ -1,6 +1,7 @@
 // The page where you watch a recorded call and read what everyone said.
 
 import * as recordings from "./recordings.js";
+import * as summaries from "./summary.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("recorded");
@@ -38,6 +39,7 @@ export async function open(recording, title, day, from, gone) {
   }));
   $("no-transcript").hidden = recording.lines.length > 0;
   $("save-transcript").hidden = !recording.lines.length;
+  drawSummary();
   $("transcript").querySelector(".found")?.scrollIntoView({ block: "center" });
   askToDelete(false);
   drawTime(from?.at ?? 0);
@@ -81,6 +83,7 @@ export function close() {
   URL.revokeObjectURL(url);
   url = "";
   $("transcript").replaceChildren();
+  $("summary-text").replaceChildren();
   for (const button of [$("play"), $("seek"), $("save-video")]) button.disabled = true;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
@@ -114,6 +117,65 @@ $("play").onclick = toggle;
 $("seek").oninput = () => (video.currentTime = Number($("seek").value));
 $("whole").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("player").requestFullscreen());
 $("whole").hidden = !document.fullscreenEnabled;
+
+// ---------- the summary ----------
+
+const making = new Set(); // ids of recordings, as you may leave the page while the AI writes
+const add = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+
+function parts({ summary, points, decisions, todos }) {
+  const lists = { "To do": todos.map(({ who, what }) => (who ? `${who}: ${what}` : what)), Decisions: decisions, "Talked about": points };
+  return [["", [summary]], ...Object.entries(lists).filter(([, lines]) => lines.length)];
+}
+
+async function drawSummary(problem = "") {
+  const mine = now;
+  const can = await summaries.available();
+  if (now !== mine || !mine) return;
+  const { summary, lines, id } = mine;
+  const busy = making.has(id);
+  $("summary").hidden = !lines.length || (!can && !summary);
+  $("make-summary").hidden = !can;
+  $("make-summary").disabled = busy;
+  $("make-summary").classList.toggle("busy", busy);
+  const name = summary ? "Make a new summary" : "Make a summary";
+  $("make-summary").setAttribute("aria-label", name);
+  $("make-summary").title = name;
+  $("copy-summary").hidden = !summary;
+  $("summary-note").textContent = busy ? "Writing the summary..." : problem || (summary
+    ? "Written by AI, so it can be wrong."
+    : "AI by NVIDIA reads the transcript and may keep it for 30 days. The names of the people are left out, but not other private things they said.");
+  $("summary-text").replaceChildren(...(summary ? parts(summary).flatMap(([title, lines]) => {
+    if (!title) return [add("p", lines[0])];
+    const all = document.createElement("ul");
+    all.append(...lines.map((line) => add("li", line)));
+    return [add("h3", title), all];
+  }) : []));
+}
+
+$("make-summary").onclick = async () => {
+  const mine = now;
+  if (making.has(mine.id)) return;
+  making.add(mine.id);
+  drawSummary();
+  let problem = "";
+  try {
+    const summary = await summaries.make(mine);
+    await recordings.saveSummary(mine.id, summary);
+    mine.summary = summary;
+  } catch (error) {
+    console.warn(error);
+    problem = error.say ?? "The summary did not work. Please try again.";
+  }
+  making.delete(mine.id);
+  if (now === mine) drawSummary(problem);
+};
+$("copy-summary").onclick = async () => {
+  const text = parts(now.summary).map(([title, lines]) => (title ? `${title}\n${lines.map((line) => `- ${line}`).join("\n")}` : lines[0])).join("\n\n");
+  await navigator.clipboard.writeText(text);
+  $("copy-summary").querySelector("use").setAttribute("href", "#i-check");
+  setTimeout(() => $("copy-summary").querySelector("use").setAttribute("href", "#i-copy"), 2000);
+};
 
 // ---------- keeping a copy, and deleting ----------
 
