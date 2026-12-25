@@ -3,10 +3,13 @@
 mod ai;
 mod login;
 mod media;
+mod relay;
 mod rooms;
 
 use std::{
+    collections::{HashMap, VecDeque},
     env,
+    io::{Read, Write},
     net::{IpAddr, SocketAddr, UdpSocket},
     path::Path,
     sync::{
@@ -30,14 +33,18 @@ use axum::{
 use ai::{Ai, Caption, MAX_TRANSCRIPT, Summary};
 use login::Login;
 use media::Command;
-use rooms::{Ask, CLOSING, Entry, MAX_CHAT, MAX_DRAW, MAX_KEY, Person, Rooms, Tell, is_code};
+use relay::{Relay, Routes};
+use rooms::{Ask, CLOSING, Entry, MAX_CHAT, MAX_DRAW, MAX_KEY, MAX_SDP, Person, Rooms, Tell, is_code};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::{
-    sync::mpsc::{UnboundedSender, unbounded_channel},
+    sync::mpsc::{self, UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{Instant, interval, timeout},
 };
-use tower_http::{services::{ServeDir, ServeFile}, set_header::SetResponseHeaderLayer};
+use tower_http::{
+    compression::{CompressionLayer, predicate::{Predicate, SizeAbove}},
+    services::{ServeDir, ServeFile}, set_header::SetResponseHeaderLayer,
+};
 
 const PING_EVERY: Duration = Duration::from_secs(20);
 const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "👏", "🎉", "✋"];
@@ -48,10 +55,26 @@ const MAX_CHATS: u32 = 300;
 const MAX_DRAWS: u32 = 1000;
 /// The same for going to breakout rooms
 const MAX_MOVES: u32 = 30;
+/// The same for repairs of the video and sound
+const MAX_REPAIRS: u32 = 30;
+/// How long someone stays in the call after their line broke
+const KEEP_LINE: Duration = Duration::from_secs(60);
+/// A line that takes nothing for this long is broken.
+const SEND_LIMIT: Duration = Duration::from_secs(15);
+/// What we said last, in case it did not arrive before the line broke
+const KEEP_SAID: usize = 500;
+const KEEP_BYTES: usize = 1_000_000;
+/// Longer messages are made smaller for browsers that can open them.
+const LONG: usize = 1000;
+const MAX_MESSAGE: usize = 150_000;
+/// A page closes its line with this number when it opens a new one.
+const MOVING: u16 = 4000;
 
 struct App {
     rooms: Mutex<Rooms>,
     media: UnboundedSender<Command>,
+    relay: Option<Arc<Relay>>,
+    lines: Mutex<HashMap<String, (String, mpsc::Sender<NewLine>)>>, // ticket -> its user, and where a new line goes
     clerk_key: Option<String>,
     recording_secret: Option<String>,
     login: Option<Login>,
@@ -80,8 +103,8 @@ async fn main() {
         rand::fill(&mut bytes).expect("No random numbers");
         format!("{bytes:?}")
     });
-    let media = start_media();
-    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, clerk_key, recording_secret, login, ai: Ai::new(), next_connection: AtomicU64::new(1) });
+    let (media, relay) = start_media().await;
+    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, relay, lines: Default::default(), clerk_key, recording_secret, login, ai: Ai::new(), next_connection: AtomicU64::new(1) });
 
     let minute = app.clone();
     tokio::spawn(async move {
@@ -110,6 +133,7 @@ async fn main() {
                 .fallback(get(move |uri: Uri, headers: HeaderMap| page(uri, headers, index))),
         )
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")))
+        .layer(CompressionLayer::new().compress_when(SizeAbove::new(500).and(is_text)))
         .with_state(app);
 
     let address = env::var("ADDRESS").unwrap_or("127.0.0.1:5173".into());
@@ -118,8 +142,14 @@ async fn main() {
     axum::serve(listener, router).await.unwrap();
 }
 
+/// Pictures, films and the files for captions are small already, or as small as they get.
+fn is_text(_: StatusCode, _: axum::http::Version, headers: &HeaderMap, _: &axum::http::Extensions) -> bool {
+    let kind = headers.get(header::CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    ["text/", "application/json", "image/svg", "application/wasm"].iter().any(|start| kind.starts_with(start)) || kind.contains("javascript")
+}
+
 /// Opens the port for video and sound. All calls share it.
-fn start_media() -> UnboundedSender<Command> {
+async fn start_media() -> (UnboundedSender<Command>, Option<Arc<Relay>>) {
     str0m::crypto::from_feature_flags().install_process_default();
     let port = env::var("MEDIA_PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(5180);
     // The address that browsers can reach. On a server this is its public address.
@@ -132,7 +162,32 @@ fn start_media() -> UnboundedSender<Command> {
     let _ = options.set_send_buffer_size(4 << 20);
     socket.set_nonblocking(true).expect("Could not use MEDIA_PORT");
     println!("Video goes through {ip}, UDP port {port}");
-    media::start(tokio::net::UdpSocket::from_std(socket).unwrap(), SocketAddr::new(ip, port))
+    let address = SocketAddr::new(ip, port);
+    let routes = Routes::default();
+    let (to_media, relayed) = mpsc::channel(1024);
+    let relay = start_relay(address, routes.clone(), to_media).await;
+    (media::start(tokio::net::UdpSocket::from_std(socket).unwrap(), address, routes, relayed), relay)
+}
+
+/// The way for networks that block UDP. Alap works without it, but not there.
+async fn start_relay(media: SocketAddr, routes: Routes, to_media: mpsc::Sender<(SocketAddr, Vec<u8>)>) -> Option<Arc<Relay>> {
+    let text = |name| env::var(name).ok().filter(|text| !text.is_empty());
+    let number = |name| text(name).and_then(|port| port.parse().ok());
+    let port = number("RELAY_PORT").unwrap_or(media.port());
+    let secure = text("RELAY_HOST").zip(text("RELAY_CERT")).zip(text("RELAY_KEY"));
+    let secure = secure.map(|((host, certificate), key)| (host, certificate.into(), key.into()));
+    let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("Networks that block UDP cannot use Alap, as TCP port {port} is not free: {error}");
+            return None;
+        }
+    };
+    println!("Networks that block UDP use TCP port {port}{}", if secure.is_some() { ", also with TLS" } else { "" });
+    let settings = relay::Settings { media, port, secure, public_port: number("RELAY_PUBLIC_PORT") };
+    let relay = Arc::new(Relay::new(settings, routes, to_media));
+    tokio::spawn(relay.clone().run(listener));
+    Some(relay)
 }
 
 /// The address of this computer in its network. This sends nothing.
@@ -224,7 +279,7 @@ async fn connect(State(app): State<Arc<App>>, headers: HeaderMap, upgrade: WebSo
     if origin.split_once("://").map(|(_, host)| host) != Some(text(header::HOST)) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    upgrade.max_message_size(150_000).on_upgrade(move |socket| async move {
+    upgrade.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| async move {
         let connection = app.next_connection.fetch_add(1, Ordering::Relaxed);
         talk(&app, socket, connection, &origin).await;
         app.rooms.lock().unwrap().leave(connection);
@@ -237,6 +292,25 @@ async fn connect(State(app): State<Arc<App>>, headers: HeaderMap, upgrade: WebSo
 struct Hello {
     token: String,
     name: String,
+    /// The page can open small messages.
+    #[serde(default)]
+    zip: bool,
+    /// Go on where the old line broke
+    #[serde(default)]
+    resume: Option<Resume>,
+}
+
+#[derive(Deserialize)]
+struct Resume {
+    ticket: String,
+    /// How many of our messages the page heard
+    heard: u64,
+}
+
+struct NewLine {
+    socket: WebSocket,
+    heard: u64,
+    zip: bool,
 }
 
 async fn check(app: &App, token: &str, origin: &str) -> Option<String> {
@@ -246,21 +320,20 @@ async fn check(app: &App, token: &str, origin: &str) -> Option<String> {
     app.login.as_ref()?.check(token, origin).await
 }
 
-async fn send(socket: &mut WebSocket, tell: &Tell) -> Option<()> {
-    let text = serde_json::to_string(tell).ok()?;
-    socket.send(Message::Text(text.into())).await.ok()
-}
-
 /// Returns None when the request makes no sense.
 fn answer(app: &Arc<App>, person: &Person, ask: Ask) -> Option<()> {
     match ask {
         Ask::Watch { room } => app.rooms.lock().unwrap().watch(person, room)?,
-        Ask::Enter { room, how, offer, state, key } => {
-            let entry = Entry { person: person.clone(), offer, state, key };
+        Ask::Enter { room, how, offer, state, key, speed } => {
+            let entry = Entry { person: person.clone(), offer, state, key, speed };
             if let Some((room, entry)) = app.rooms.lock().unwrap().enter(entry, room, how)? {
                 app.media.send(Command::Enter { room, entry }).ok()?;
             }
         }
+        Ask::Repair { offer, number } if offer.len() <= MAX_SDP => {
+            app.media.send(Command::Repair { person: person.clone(), offer, number }).ok()?;
+        }
+        Ask::Repair { .. } => return None,
         Ask::Allow { id, yes } => {
             if let Some((room, entry)) = app.rooms.lock().unwrap().allow(person, id, yes)? {
                 app.media.send(Command::Enter { room, entry }).ok()?;
@@ -299,47 +372,178 @@ fn answer(app: &Arc<App>, person: &Person, ask: Ask) -> Option<()> {
     Some(())
 }
 
-/// Returns when the page is closed, or when it says something wrong.
+/// Returns when the page is closed, when it says something wrong, or when its line broke and does not come back.
 async fn talk(app: &Arc<App>, mut socket: WebSocket, connection: u64, origin: &str) -> Option<()> {
-    let Message::Text(hello) = timeout(Duration::from_secs(10), socket.recv()).await.ok()??.ok()? else {
+    let Message::Text(hello) = timeout(Duration::from_secs(20), socket.recv()).await.ok()??.ok()? else {
         return None;
     };
     let hello: Hello = serde_json::from_str(&hello).ok()?;
     let user = check(app, &hello.token, origin).await?;
-    let (line, mut to_tell) = unbounded_channel();
-    let person = Person { connection, user, name: hello.name.chars().take(100).collect(), line };
-    send(&mut socket, &Tell::Ready).await?;
+    if let Some(Resume { ticket, heard }) = hello.resume {
+        let old = app.lines.lock().unwrap().get(&ticket).filter(|(owner, _)| *owner == user).map(|(_, line)| line.clone());
+        if let Some(line) = old {
+            // The old one goes on with this socket, and we are done here.
+            return line.send(NewLine { socket, heard, zip: hello.zip }).await.ok();
+        }
+    }
+    let (line, to_tell) = unbounded_channel();
+    let person = Person { connection, user: user.clone(), name: hello.name.chars().take(100).collect(), line };
+    let mut bytes = [0; 24];
+    rand::fill(&mut bytes).ok()?;
+    let ticket: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let (send, new_lines) = mpsc::channel(1);
+    app.lines.lock().unwrap().insert(ticket.clone(), (user, send));
+    let mut talk = Talk { socket: Some(socket), zip: hello.zip, lost: Instant::now(), said: VecDeque::new(), bytes: 0, count: 0 };
+    let relay = app.relay.as_ref().map(|relay| relay.pass());
+    talk.send(&Tell::Ready { ticket: ticket.clone(), relay }).await;
+    let result = talk.go_on(app, &person, to_tell, new_lines).await;
+    app.lines.lock().unwrap().remove(&ticket);
+    result
+}
 
-    let mut ping = interval(PING_EVERY);
-    let mut last_heard = Instant::now();
-    let mut chats = 0;
-    let mut draws = 0;
-    let mut moves = 0;
-    loop {
-        tokio::select! {
-            tell = to_tell.recv() => send(&mut socket, &tell?).await?,
-            _ = ping.tick() => {
-                chats = 0;
-                draws = 0;
-                moves = 0;
-                if last_heard.elapsed() > SILENT_LIMIT {
-                    return None;
+/// What we say to one page. It can go on with another socket, so a short break of the internet loses nothing.
+struct Talk {
+    socket: Option<WebSocket>,
+    zip: bool,
+    lost: Instant,
+    said: VecDeque<Message>,
+    bytes: usize,
+    count: u64, // of everything that we said
+}
+
+fn size(message: &Message) -> usize {
+    match message {
+        Message::Text(text) => text.len(),
+        Message::Binary(data) => data.len(),
+        _ => 0,
+    }
+}
+
+/// Descriptions of a connection are long, and get about ten times smaller.
+fn pack(text: String, zip: bool) -> Message {
+    if zip && text.len() > LONG {
+        let mut small = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
+        if small.write_all(text.as_bytes()).is_ok()
+            && let Ok(small) = small.finish()
+        {
+            return Message::Binary(small.into());
+        }
+    }
+    Message::Text(text.into())
+}
+
+/// Never more than a message may have, whatever the page sends
+fn unpack(data: &[u8]) -> Option<String> {
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(data).take(MAX_MESSAGE as u64).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+impl Talk {
+    async fn put(&mut self, message: Message) {
+        let Some(socket) = &mut self.socket else { return };
+        if !matches!(timeout(SEND_LIMIT, socket.send(message)).await, Ok(Ok(()))) {
+            self.lose();
+        }
+    }
+
+    async fn send(&mut self, tell: &Tell) {
+        let text = serde_json::to_string(tell).expect("a message that can be written");
+        self.put(pack(text, self.zip)).await;
+    }
+
+    async fn say(&mut self, tell: &Tell) {
+        let text = serde_json::to_string(tell).expect("a message that can be written");
+        let message = pack(text, self.zip);
+        self.count += 1;
+        self.bytes += size(&message);
+        self.said.push_back(message.clone());
+        while self.said.len() > KEEP_SAID || self.bytes > KEEP_BYTES {
+            self.bytes -= self.said.pop_front().map_or(0, |old| size(&old));
+        }
+        self.put(message).await;
+    }
+
+    fn lose(&mut self) {
+        self.socket = None;
+        self.lost = Instant::now();
+    }
+
+    /// Returns None when too much is missing.
+    async fn resume(&mut self, NewLine { socket, heard, zip }: NewLine, we_heard: u64) -> Option<()> {
+        self.socket = Some(socket);
+        self.zip = zip;
+        let missing = self.count.checked_sub(heard).and_then(|missing| usize::try_from(missing).ok());
+        let Some(from) = missing.and_then(|missing| self.said.len().checked_sub(missing)) else {
+            self.send(&Tell::Again).await;
+            return None;
+        };
+        self.send(&Tell::Resumed { heard: we_heard }).await;
+        for message in self.said.iter().skip(from).cloned().collect::<Vec<_>>() {
+            self.put(message).await;
+        }
+        Some(())
+    }
+
+    async fn go_on(&mut self, app: &Arc<App>, person: &Person, mut to_tell: UnboundedReceiver<Tell>, mut new_lines: mpsc::Receiver<NewLine>) -> Option<()> {
+        let mut ping = interval(PING_EVERY);
+        let mut last_heard = Instant::now();
+        let mut heard = 0;
+        let mut chats = 0;
+        let mut draws = 0;
+        let mut moves = 0;
+        let mut repairs = 0;
+        loop {
+            let next = async {
+                match &mut self.socket {
+                    Some(socket) => socket.recv().await,
+                    None => std::future::pending().await,
                 }
-                socket.send(Message::Ping(Default::default())).await.ok()?;
-            }
-            message = socket.recv() => {
-                last_heard = Instant::now();
-                if let Message::Text(text) = message?.ok()? {
-                    let ask: Ask = serde_json::from_str(&text).ok()?;
-                    chats += u32::from(matches!(ask, Ask::Chat { .. }));
-                    draws += u32::from(matches!(ask, Ask::Draw { .. }));
-                    moves += u32::from(matches!(ask, Ask::Go { .. } | Ask::Breakouts { .. }));
-                    if chats > MAX_CHATS || draws > MAX_DRAWS || moves > MAX_MOVES {
+            };
+            let message = tokio::select! {
+                tell = to_tell.recv() => {
+                    self.say(&tell?).await;
+                    continue;
+                }
+                line = new_lines.recv() => {
+                    self.resume(line?, heard).await?;
+                    last_heard = Instant::now();
+                    continue;
+                }
+                _ = ping.tick() => {
+                    (chats, draws, moves, repairs) = (0, 0, 0, 0);
+                    if self.socket.is_none() && self.lost.elapsed() > KEEP_LINE {
                         return None;
                     }
-                    answer(app, &person, ask)?;
+                    if self.socket.is_some() && last_heard.elapsed() > SILENT_LIMIT {
+                        self.lose();
+                    }
+                    self.put(Message::Ping(Default::default())).await;
+                    continue;
                 }
+                message = next => message,
+            };
+            last_heard = Instant::now();
+            let text = match message {
+                Some(Ok(Message::Text(text))) => text.to_string(),
+                Some(Ok(Message::Binary(data))) => unpack(&data)?,
+                Some(Ok(Message::Close(why))) if why.as_ref().is_none_or(|why| why.code != MOVING) => return None,
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                _ => {
+                    self.lose(); // without a goodbye, they may come back
+                    continue;
+                }
+            };
+            heard += 1;
+            let ask: Ask = serde_json::from_str(&text).ok()?;
+            chats += u32::from(matches!(ask, Ask::Chat { .. }));
+            draws += u32::from(matches!(ask, Ask::Draw { .. }));
+            moves += u32::from(matches!(ask, Ask::Go { .. } | Ask::Breakouts { .. }));
+            repairs += u32::from(matches!(ask, Ask::Repair { .. }));
+            if chats > MAX_CHATS || draws > MAX_DRAWS || moves > MAX_MOVES || repairs > MAX_REPAIRS {
+                return None;
             }
+            answer(app, person, ask)?;
         }
     }
 }
@@ -355,6 +559,20 @@ mod tests {
         assert_eq!(key, key_of("secret", "user_1"));
         assert_ne!(key, key_of("secret", "user_2"));
         assert_ne!(key, key_of("other secret", "user_1"));
+    }
+
+    #[test]
+    fn long_messages_get_small_and_come_back() {
+        let long = "a=rtpmap:111 opus/48000/2 ".repeat(200);
+        let Message::Binary(data) = pack(long.clone(), true) else { panic!() };
+        assert!(data.len() < long.len() / 10);
+        assert_eq!(unpack(&data), Some(long.clone()));
+        assert!(matches!(pack(long, false), Message::Text(_)));
+        assert!(matches!(pack("short".into(), true), Message::Text(_)));
+        // A small message that gets very long is cut off, and then it is no message any more.
+        let Message::Binary(bomb) = pack("a".repeat(5_000_000), true) else { panic!() };
+        assert_eq!(unpack(&bomb).unwrap().len(), MAX_MESSAGE);
+        assert_eq!(unpack(b"no"), None);
     }
 
     #[test]

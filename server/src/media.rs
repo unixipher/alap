@@ -23,11 +23,14 @@ use str0m::{
 };
 use tokio::{
     net::UdpSocket,
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::mpsc::{Receiver, UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{MissedTickBehavior, interval},
 };
 
-use crate::rooms::{Entry, Moves, Other, Person, Picture, Sending, Tell, breakout_in};
+use crate::{
+    relay::Routes,
+    rooms::{Entry, Moves, Other, Person, Picture, Saving, Sending, Tell, breakout_in},
+};
 
 /// Quarter, half and full size.
 const LAYERS: [&str; 3] = ["q", "h", "f"];
@@ -37,6 +40,7 @@ const LEAST_RATE: [f64; 3] = [120e3, 500e3, 2.2e6];
 const MOST_RATE: [f64; 3] = [250e3, 2.5e6, 12e6];
 /// What the sound of one person needs, with everything around it.
 const SOUND_RATE: f64 = 50e3;
+const SMALL_SOUND_RATE: f64 = 25e3;
 /// What we would like to have for the big picture.
 const BEST_RATE: f64 = 14e6;
 /// The most we would like to have for everything together.
@@ -59,13 +63,27 @@ const KEEP_LAYER: Duration = Duration::from_secs(5);
 const KEEP_SPEAKER: Duration = Duration::from_millis(1500);
 /// After a pause, we try the video again. Our guess of the speed may have been wrong.
 const RETRY: Duration = Duration::from_secs(4);
-const MAX_RETRY: Duration = Duration::from_secs(30);
+const MAX_RETRY: Duration = Duration::from_secs(120);
+/// On slow internet, trying the video disturbs the sound, so we wait longer and try less.
+const SLOW_RETRY: Duration = Duration::from_secs(20);
+const SLOW_RATE: f64 = 250e3;
+/// Below this, there is no room for video.
+const SLOW: f64 = 100e3;
+/// The speed for each voice, from where sound has to be smaller, and as small as it can be
+const SMALL_SOUND: [f64; 2] = [80e3, 32e3];
+/// How long we wait for someone whose line broke
+const KEEP_MEMBER: Duration = Duration::from_secs(60);
+/// Loudness is a mean of about this time.
+const LOUD_FOR: f64 = 0.2;
+/// Without a packet for this long, someone is silent.
+const QUIET: Duration = Duration::from_millis(150);
 /// Loudness goes from 0 to 127. Below this it is not speech.
 const SPEECH: f32 = 72.0;
 
 pub enum Command {
     Enter { room: String, entry: Entry },
     State { connection: u64, state: Sending },
+    Repair { person: Person, offer: String, number: u32 },
     React { connection: u64, emoji: &'static str },
     Secret { from: u64, to: u64, data: String },
     Chat { from: u64, to: u64, data: String },
@@ -76,13 +94,14 @@ pub enum Command {
 }
 
 /// Starts passing media. `address` is where browsers can reach the socket.
-pub fn start(socket: UdpSocket, address: SocketAddr) -> UnboundedSender<Command> {
+/// `relayed` brings packets of people who cannot use UDP, and `routes` go back to them.
+pub fn start(socket: UdpSocket, address: SocketAddr, routes: Routes, relayed: Receiver<(SocketAddr, Vec<u8>)>) -> UnboundedSender<Command> {
     let (send, commands) = unbounded_channel();
-    tokio::spawn(run(Media { socket, address, members: HashMap::new(), rooms: HashMap::new() }, commands));
+    tokio::spawn(run(Media { socket, address, routes, members: HashMap::new(), rooms: HashMap::new() }, commands, relayed));
     send
 }
 
-async fn run(mut media: Media, mut commands: UnboundedReceiver<Command>) {
+async fn run(mut media: Media, mut commands: UnboundedReceiver<Command>, mut relayed: Receiver<(SocketAddr, Vec<u8>)>) {
     let mut packet = [0; 2000];
     let mut settle = interval(SETTLE_EVERY);
     settle.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -104,8 +123,21 @@ async fn run(mut media: Media, mut commands: UnboundedReceiver<Command>) {
                 // Take what is already there, before other work.
                 for _ in 0..64 {
                     let Ok((length, from)) = received else { break };
-                    media.receive(&packet[..length], from);
+                    if !Routes::is_ours(&from) {
+                        media.receive(&packet[..length], from);
+                    }
                     received = media.socket.try_recv_from(&mut packet);
+                }
+            }
+            Some((from, packet)) = relayed.recv() => {
+                let mut next = Some((from, packet));
+                for _ in 0..64 {
+                    let Some((from, packet)) = next else { break };
+                    media.receive(&packet, from);
+                    next = relayed.try_recv().ok();
+                }
+                if let Some((from, packet)) = next {
+                    media.receive(&packet, from);
                 }
             }
             _ = tokio::time::sleep_until(wake.into()) => {}
@@ -116,6 +148,7 @@ async fn run(mut media: Media, mut commands: UnboundedReceiver<Command>) {
 struct Media {
     socket: UdpSocket,
     address: SocketAddr,
+    routes: Routes,
     members: HashMap<u64, Member>,
     rooms: HashMap<String, Room>,
 }
@@ -140,17 +173,39 @@ struct Member {
     sound_in: Option<Mid>,
     video_in: [Option<Mid>; 2], // the full size, and the smaller ones
     layers: [Layer; 3],
-    layers_told: Option<Vec<(&'static str, u64)>>,
+    layers_told: Option<(Vec<(&'static str, u64)>, u8)>,
     loudness: f32,
+    heard: Instant,
+    small_sound: u8,
 
     // What they get
+    sound_type: Option<u8>, // the number of our sound packets
     slots: Vec<Slot>,
     main: Option<u64>,
     can_receive: f64,
     paused: Option<Instant>,
     retry: Duration,
+    slow: bool,
+    away: Option<Instant>, // since when their line is broken
     wish: (f64, f64),
     people_told: Option<Tell>,
+}
+
+impl Member {
+    /// There is no room for video, or they do not want it.
+    fn only_sound(&self) -> bool {
+        let no_video = self.slots.iter().all(|slot| slot.layer.is_none());
+        no_video && (self.state.saving != Saving::Off || (self.paused.is_some() && self.small_sound > 0))
+    }
+}
+
+/// str0m always fills up what it sends to 50 kbit/s with old video, to keep its guess of the speed fresh. On a line
+/// that is slower than that, it would take the place of the voices. So this is a media packet, but not one with sound.
+fn is_filler(packet: &[u8], sound: Option<u8>) -> bool {
+    let [first, second, ..] = packet else { return false };
+    let kind = second & 0x7f;
+    let is_media = first >> 6 == 2 && !(64..96).contains(&kind); // see RFC 5761
+    is_media && Some(kind) != sound
 }
 
 #[derive(Clone, Copy, Default)]
@@ -256,6 +311,17 @@ fn share(mut left: f64, now: &[Option<usize>], equal: bool) -> Vec<Option<(usize
     rates
 }
 
+/// How much of the old loudness is left
+fn fading(since: Instant, now: Instant) -> f32 {
+    (-now.saturating_duration_since(since).as_secs_f64() / LOUD_FOR).exp() as f32
+}
+
+/// How small the sound must be for a viewer who has this speed for each voice. It does not change back too easily.
+fn sound_for(rate: f64, now: u8) -> u8 {
+    let too_slow = |n: usize| rate < SMALL_SOUND[n] * if usize::from(now) > n { 1.4 } else { 1.0 };
+    if too_slow(1) { 2 } else { u8::from(too_slow(0)) }
+}
+
 /// Small changes of the bitrate are not worth telling.
 fn differ(old: &[(&str, u64)], new: &[(&str, u64)]) -> bool {
     let is_near = |a: u64, b: u64| a.abs_diff(b) * 6 <= a.max(b);
@@ -277,6 +343,7 @@ impl Media {
                 let room = member.room.clone();
                 self.settle(&room);
             }
+            Command::Repair { person, offer, number } => self.repair(person, &offer, number),
             Command::React { connection, emoji } => self.react(connection, emoji),
             Command::Secret { from, to, data } => {
                 if self.viewers(from).contains(&to) {
@@ -298,13 +365,15 @@ impl Media {
         }
     }
 
-    fn enter(&mut self, room: String, Entry { person, offer, state, key }: Entry) {
+    fn enter(&mut self, room: String, Entry { person, offer, state, key, speed }: Entry) {
         let now = Instant::now();
+        let first_rate = speed.map_or(PROVEN_RATE, |speed| speed.clamp(30e3, PROVEN_RATE));
+        let slow = first_rate < SLOW;
         let mut config = Rtc::builder()
             .set_ice_lite(true)
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_bwe(Some(Bitrate::mbps(3)));
+            .enable_bwe(Some(Bitrate::bps(first_rate as u64)));
         // The browser takes the first one. The graphics chip makes H.264, which saves much memory, but
         // only when the level (0x34 is 5.2) allows our size and speed.
         config.codec_config().add_h264(108.into(), Some(109.into()), true, 0x42e034);
@@ -317,7 +386,7 @@ impl Media {
             Ok(Err(error)) => return eprintln!("Cannot answer a browser: {error}"),
             Err(error) => return eprintln!("Cannot read what a browser offers: {error}"),
         };
-        person.tell(Tell::Answer { sdp: answer });
+        person.tell(Tell::Answer { sdp: answer, number: 0 });
 
         let id = person.connection;
         self.rooms.entry(room.clone()).or_default().members.push(id);
@@ -334,17 +403,36 @@ impl Media {
             layers: Default::default(),
             layers_told: None,
             loudness: 0.0,
+            heard: now,
+            small_sound: 0,
+            sound_type: None,
             slots: vec![],
             main: None,
-            can_receive: 3e6,
+            can_receive: first_rate,
             paused: None,
-            retry: RETRY,
+            retry: if slow { SLOW_RETRY } else { RETRY },
+            slow,
+            away: None,
             wish: (0.0, 0.0),
             people_told: None,
         };
         self.members.insert(id, member);
         self.drive(id);
         self.settle(&room);
+    }
+
+    /// The browser looks for a new way, such as after a change from Wi-Fi to mobile data. The call itself goes on.
+    fn repair(&mut self, person: Person, offer: &str, number: u32) {
+        let id = person.connection;
+        let member = self.members.get_mut(&id);
+        let answer = member.and_then(|member| member.rtc.sdp_api().accept_offer(SdpOffer::from_sdp_string(offer).ok()?).ok());
+        match answer {
+            Some(answer) => {
+                person.tell(Tell::Answer { sdp: answer.to_sdp_string(), number });
+                self.drive(id);
+            }
+            None => person.tell(Tell::Again), // we waited too long already
+        }
     }
 
     fn react(&mut self, id: u64, emoji: &'static str) {
@@ -427,8 +515,15 @@ impl Media {
         while alive {
             match member.rtc.poll_output() {
                 Ok(Output::Transmit(packet)) => {
+                    if member.only_sound() && is_filler(&packet.contents, member.sound_type) {
+                        continue;
+                    }
                     // When the network card is full, the packet is lost. The browser asks for it again.
-                    let _ = self.socket.try_send_to(&packet.contents, packet.destination);
+                    if Routes::is_ours(&packet.destination) {
+                        self.routes.send(&packet.destination, &packet.contents);
+                    } else {
+                        let _ = self.socket.try_send_to(&packet.contents, packet.destination);
+                    }
                 }
                 Ok(Output::Event(event)) => events.push(event),
                 Ok(Output::Timeout(wake)) => {
@@ -481,7 +576,18 @@ impl Media {
                 }
             }
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => member.can_receive = estimate.as_f64(),
-            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => member.rtc.disconnect(),
+            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+                member.away.get_or_insert(Instant::now());
+            }
+            Event::IceConnectionStateChange(IceConnectionState::Connected | IceConnectionState::Completed) => {
+                if member.away.take().is_some() {
+                    // What was sent meanwhile is lost, so start with a whole picture. The new network may be slower.
+                    member.slots.iter_mut().for_each(|slot| slot.layer = None);
+                    let rate = member.can_receive.min(RETRY_RATE);
+                    member.can_receive = rate;
+                    member.rtc.bwe().reset(Bitrate::bps(rate as u64));
+                }
+            }
             _ => {}
         }
     }
@@ -500,16 +606,23 @@ impl Media {
             return;
         }
         let level = data.ext_vals.audio_level.map_or(0.0, |level| 127.0 - f32::from(level).abs());
-        member.loudness = member.loudness * 0.9 + level * 0.1;
+        // Browsers send almost nothing while someone is silent, so what counts is the time and not the packets.
+        let old = fading(member.heard, data.network_time);
+        member.loudness = member.loudness * old + level * (1.0 - old);
+        member.heard = data.network_time;
 
         for viewer in self.viewers(id) {
             let Some(viewer) = self.members.get_mut(&viewer) else { continue };
+            if viewer.away.is_some() || viewer.state.saving == Saving::Text {
+                continue;
+            }
             let Some(slot) = viewer.slots.iter_mut().find(|slot| slot.from == Some(id)) else { continue };
             let Some(writer) = slot.sound.and_then(|mid| viewer.rtc.writer(mid)) else { continue };
             let Some(pt) = writer.match_params(data.params) else { continue };
             if std::mem::take(&mut slot.new_sound) {
                 slot.sound_clock.change_source(data.time, data.network_time);
             }
+            viewer.sound_type = Some(*pt);
             let time = slot.sound_clock.time(data.time, data.network_time);
             let _ = writer.write(pt, data.network_time, time, data.data.clone());
             viewer.wake = data.network_time; // there is something to send
@@ -567,6 +680,9 @@ impl Media {
     // ---------- deciding who sees what ----------
 
     fn settle(&mut self, code: &str) {
+        let too_long = |id: &u64| self.members.get(id).and_then(|member| member.away).is_some_and(|away| away.elapsed() > KEEP_MEMBER);
+        let gone: Vec<_> = self.rooms.get(code).map_or(vec![], |room| room.members.iter().copied().filter(too_long).collect());
+        gone.into_iter().for_each(|id| self.leave(id));
         let Some(room) = self.rooms.get_mut(code) else { return };
         let now = Instant::now();
         let ids = room.members.clone();
@@ -579,6 +695,7 @@ impl Media {
             state: Sending,
             loudness: f32,
             live: [bool; 3],
+            away: bool,
         }
         let mut sources = vec![];
         for id in &ids {
@@ -588,8 +705,9 @@ impl Media {
                 name: member.person.name.clone(),
                 key: member.key.clone(),
                 state: member.state,
-                loudness: member.loudness,
+                loudness: if now.saturating_duration_since(member.heard) > QUIET { member.loudness * fading(member.heard, now) } else { member.loudness },
                 live: member.layers.map(|layer| layer.is_live()),
+                away: member.away.is_some(),
             });
         }
 
@@ -607,6 +725,7 @@ impl Media {
         let speaker = room.speaker.map(|(id, _)| id);
 
         let mut watched = vec![];
+        let mut sounds: HashMap<u64, u8> = HashMap::new();
         let mut keyframes = vec![];
         for id in &ids {
             let Some(viewer) = self.members.get_mut(id) else { continue };
@@ -642,7 +761,17 @@ impl Media {
             let main = viewer.main;
             let count = others().count() as f64;
             let equal = count >= 2.0 && !others().any(|source| main == Some(source.id) && shares(&source));
-            let left = viewer.can_receive * 0.95 - count * SOUND_RATE;
+            let saving = viewer.state.saving;
+            let no_video = saving != Saving::Off || viewer.away.is_some();
+            if saving != Saving::Text && viewer.away.is_none() && count > 0.0 {
+                viewer.small_sound = sound_for(viewer.can_receive * 0.95 / count, viewer.small_sound);
+                let small = viewer.small_sound.max(if saving == Saving::Voice { 2 } else { 0 });
+                for source in others() {
+                    let most = sounds.entry(source.id).or_default();
+                    *most = small.max(*most);
+                }
+            }
+            let left = if no_video { 0.0 } else { viewer.can_receive * 0.95 - count * if viewer.small_sound > 0 { SMALL_SOUND_RATE } else { SOUND_RATE } };
             let mut order: Vec<_> = viewer.slots.iter_mut().filter(|slot| slot.from.is_some()).collect();
             order.sort_by_key(|slot| slot.from != main);
             let now_layers: Vec<_> = order.iter().map(|slot| slot.layer).collect();
@@ -664,7 +793,9 @@ impl Media {
             // Our guess of the speed grows only while something is sent. When it is low, fill up what we send,
             // so that we find out what is really possible.
             let small = MOST_RATE[if equal { 1 } else { 0 }];
-            let wish = match main.is_some() {
+            // But never while there is no room for video: then this would take the place of the sound.
+            let is_paused = viewer.slots.iter().any(|slot| slot.from.is_some() && slot.from == main && slot.paused);
+            let wish = match main.is_some() && !is_paused {
                 true if viewer.can_receive < PROVEN_RATE => (PROVEN_RATE, (BEST_RATE + (count - 1.0) * small).min(MOST_WISH)),
                 true => (0.0, (BEST_RATE + (count - 1.0) * small).min(MOST_WISH)),
                 false => (0.0, 0.0),
@@ -674,16 +805,25 @@ impl Media {
                 viewer.rtc.bwe().set_bitrate(Bitrate::bps(wish.0 as u64), Bitrate::bps(wish.1 as u64));
                 viewer.wake = now;
             }
-            if viewer.slots.iter().any(|slot| slot.from.is_some() && slot.from == main && slot.paused) {
+            if no_video {
+                viewer.paused = None;
+            } else if is_paused {
+                if viewer.paused.is_none() && viewer.can_receive < SLOW {
+                    // Each try takes the place of the sound for some seconds, so not too often.
+                    viewer.slow = true;
+                    viewer.retry = viewer.retry.max(SLOW_RETRY);
+                }
                 if viewer.paused.get_or_insert(now).elapsed() > viewer.retry {
                     viewer.paused = None;
                     viewer.retry = (viewer.retry * 2).min(MAX_RETRY);
-                    viewer.can_receive = RETRY_RATE;
-                    viewer.rtc.bwe().reset(Bitrate::bps(RETRY_RATE as u64));
+                    let rate = if viewer.slow { SLOW_RATE } else { RETRY_RATE };
+                    viewer.can_receive = rate;
+                    viewer.rtc.bwe().reset(Bitrate::bps(rate as u64));
                 }
             } else {
                 viewer.paused = None;
                 if viewer.can_receive > PROVEN_RATE {
+                    viewer.slow = false;
                     viewer.retry = RETRY;
                 }
             }
@@ -692,7 +832,7 @@ impl Media {
             let people = others()
                 .filter_map(|source| {
                     let slot = slot_of(source.id)?;
-                    let paused = viewer.slots[slot].paused;
+                    let paused = viewer.slots[slot].paused || source.away;
                     Some(Other { slot, id: source.id, key: source.key.clone(), name: source.name.clone(), paused, state: source.state })
                 })
                 .collect();
@@ -715,9 +855,19 @@ impl Media {
             let Some(member) = self.members.get_mut(id) else { continue };
             let is_watched = |n: &usize| member.layers[*n].watched.is_some_and(|at| at.elapsed() < KEEP_LAYER);
             let on: Vec<_> = (0..3).filter(is_watched).map(|n| (LAYERS[n], member.layers[n].limit as u64)).collect();
-            if member.layers_told.as_ref().is_none_or(|told| differ(told, &on)) {
-                member.person.tell(Tell::Layers { on: on.clone() });
-                member.layers_told = Some(on);
+            // What nobody needs any more is not asked for again when it gets lost. That would fill a slow line for long.
+            let needs = |n: usize| member.state.picture != Picture::Off && on.iter().any(|(name, _)| *name == LAYERS[n]);
+            for (n, needs) in [needs(0), needs(1), needs(2)].into_iter().enumerate() {
+                let (line, rid) = if n == 2 { (0, None) } else { (1, Some(LAYERS[n].into())) };
+                let Some(mid) = member.video_in[line] else { continue };
+                if let Some(stream) = member.rtc.direct_api().stream_rx_by_mid(mid, rid) {
+                    stream.suppress_nack(!needs);
+                }
+            }
+            let sound = sounds.get(id).copied().unwrap_or(0);
+            if member.layers_told.as_ref().is_none_or(|(told, small)| *small != sound || differ(told, &on)) {
+                member.person.tell(Tell::Layers { on: on.clone(), sound });
+                member.layers_told = Some((on, sound));
             }
         }
         keyframes.into_iter().for_each(|(id, layer)| self.ask_keyframe(id, layer));
@@ -752,6 +902,28 @@ mod tests {
         assert!(!differ(&[("f", 10_000_000)], &[("f", 9_000_000)]));
         assert!(differ(&[("f", 10_000_000)], &[("f", 5_000_000)]));
         assert!(differ(&[("f", 10_000_000)], &[("h", 10_000_000)]));
+    }
+
+    #[test]
+    fn only_filler_is_held_back() {
+        let sound = Some(111);
+        assert!(!is_filler(&[0x90, 111, 0, 1], sound));
+        assert!(!is_filler(&[0x90, 0x80 | 111, 0, 1], sound)); // the first packet after silence
+        assert!(is_filler(&[0x90, 97, 0, 1], sound));
+        assert!(!is_filler(&[0x81, 201, 0, 1], sound)); // reports about the connection
+        assert!(!is_filler(&[0x01, 0x01, 0, 1], sound)); // looking for a way
+        assert!(!is_filler(&[22, 254, 0, 1], sound)); // the keys of the line
+        assert!(!is_filler(&[], sound));
+    }
+
+    #[test]
+    fn sound_gets_smaller_on_slow_internet() {
+        assert_eq!([200e3, 60e3, 20e3].map(|rate| sound_for(rate, 0)), [0, 1, 2]);
+        assert_eq!([sound_for(90e3, 1), sound_for(120e3, 1)], [1, 0]); // it waits until there is clearly enough
+        assert_eq!([sound_for(40e3, 2), sound_for(50e3, 2)], [2, 1]);
+        let now = Instant::now();
+        assert!(fading(now, now + Duration::from_secs(1)) < 0.01);
+        assert!((fading(now, now + Duration::from_millis(20)) - 0.9).abs() < 0.01);
     }
 
     #[test]

@@ -398,12 +398,13 @@
   </div>
 
   <div class="top">
-    <div class="pill" id="time"><span class="dot"></span><span id="clock"></span></div>
+    <div class="pill" id="time"><span class="dot"></span><span id="clock"></span><span id="ping" role="img" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.9a10 10 0 0 1 14 0"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></svg><span id="ping-time"></span></span></div>
     <div class="pill" id="translating" role="status" hidden><svg aria-hidden="true"><use href="#i-translate"/></svg><span id="translating-by"></span></div>
     <div class="pill" id="place" hidden><span id="place-name"></span><button class="circle small" id="open-rooms" aria-label="Breakout rooms" title="Breakout rooms" aria-expanded="false" aria-controls="rooms"><svg><use href="#i-rooms"/></svg></button></div>
     <button class="circle" id="open-link" aria-label="Show the link"><svg><use href="#i-link"/></svg></button>
     <button class="circle" id="draw" aria-label="Draw on the screen" title="Draw on the screen" hidden><svg><use href="#i-pen"/></svg></button>
     <div class="pill" id="recording" role="status" hidden><span class="dot"></span><span id="recording-by"></span><button class="circle small stop" id="stop-recording" aria-label="Stop recording"><svg><use href="#i-stop"/></svg></button></div>
+    <div class="pill" id="words-needed" role="status" hidden><span id="words-text"></span><button class="circle small go" id="write-words" aria-label="Send my words as text" title="Send my words as text"><svg><use href="#i-captions"/></svg></button></div>
     <div class="pill" id="sharing" hidden>Sharing your screen <button class="circle small stop" id="unshare" aria-label="Stop sharing"><svg><use href="#i-stop"/></svg></button></div>
   </div>
   <div id="corner">
@@ -461,6 +462,14 @@
           <label><button class="circle" data-level="low" aria-label="Low blur"><i></i></button>Low</label>
           <label><button class="circle" data-level="medium" aria-label="Medium blur"><i></i></button>Medium</label>
           <label><button class="circle" data-level="high" aria-label="High blur"><i></i></button>High</label>
+        </div>
+      </div>
+      <div class="option" id="saving-option" role="group" aria-label="Low data">
+        <span>Low data</span>
+        <div id="savings">
+          <label><button class="circle" data-saving="off" aria-label="Everything"><svg><use href="#i-video"/></svg></button>Off</label>
+          <label><button class="circle" data-saving="voice" aria-label="Only voice"><svg><use href="#i-mic"/></svg></button>Voice</label>
+          <label><button class="circle" data-saving="text" aria-label="Only text"><svg><use href="#i-text"/></svg></button>Text</label>
         </div>
       </div>
       <label class="option" id="float-option">Picture in picture <button class="circle" id="float" aria-label="Picture in picture"><svg><use href="#i-float"/></svg></button></label>

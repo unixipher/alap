@@ -229,6 +229,11 @@ export function receive(from, message) {
   if ($("chat").hidden) setUnread(unread + 1);
 }
 
+// Words that someone said, for people who cannot hear them. See "low data" in app.js.
+export function hear(name, text, mine = false) {
+  if (send) draw(name, "said", text, mine ? ["mine"] : []);
+}
+
 $("chat-form").onsubmit = async (event) => {
   event.preventDefault();
   const text = $("words").value.trim();

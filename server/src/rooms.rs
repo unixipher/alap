@@ -19,12 +19,14 @@ use aws_lc_rs::{hmac, rand};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::relay::Pass;
+
 pub const MAX_PEOPLE: usize = 8;
 /// Breakout rooms in a call
 const MAX_BREAKOUTS: u8 = 4;
 /// How long people can finish what they say before everyone comes back.
 pub const CLOSING: Duration = Duration::from_secs(10);
-const MAX_SDP: usize = 100_000;
+pub const MAX_SDP: usize = 100_000;
 /// Keys for the end-to-end encryption are short.
 pub const MAX_KEY: usize = 200;
 /// A locked chat message. The page allows 2000 letters.
@@ -43,8 +45,10 @@ pub enum Ask {
     /// Tell me who is inside.
     Watch { room: String },
     /// A new link needs no room, as we make one up.
-    Enter { #[serde(default)] room: String, how: How, offer: String, state: Sending, key: String },
+    Enter { #[serde(default)] room: String, how: How, offer: String, state: Sending, key: String, #[serde(default)] speed: Option<f64> },
     State { state: Sending },
+    /// The way of the video and sound broke. This is an offer for a new way, in the same call.
+    Repair { offer: String, number: u32 },
     /// Let someone in, or not.
     Allow { id: u64, yes: bool },
     React { emoji: String },
@@ -88,6 +92,20 @@ pub struct Sending {
     /// An AI service reads what the others say, to translate it. Everyone must see that too.
     #[serde(default)]
     pub translating: bool,
+    #[serde(default)]
+    pub saving: Saving,
+}
+
+/// How much less internet someone wants to use
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Saving {
+    #[default]
+    Off,
+    /// Only voices, and no video
+    Voice,
+    /// Not even voices. The browsers of the others write down what they say.
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -102,7 +120,13 @@ pub enum Picture {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Tell {
-    Ready,
+    /// We know who you are. With the ticket, a new line can go on where this one broke. The pass is for networks that
+    /// block UDP.
+    Ready { ticket: String, relay: Option<Pass> },
+    /// This line goes on where the old one broke. We heard so many of your messages.
+    Resumed { heard: u64 },
+    /// The old line cannot go on, so start anew.
+    Again,
     /// Who is in the call of this link, and whether you made the link.
     Inside { names: Vec<String>, mine: bool },
     /// You are inside.
@@ -115,14 +139,15 @@ pub enum Tell {
     Full,
     Gone,
     Busy,
-    Answer { sdp: String },
+    Answer { sdp: String, number: u32 },
     /// Everyone else in the call, and who is on the big picture.
     /// `breakout` is the room you are in now.
     People { breakout: u8, people: Vec<Other>, main: Option<usize> },
     /// How many breakout rooms there are, and who is where. When they are `closing`, everyone comes back soon.
     Breakouts { count: u8, closing: bool, host: bool, people: Vec<Place> },
     /// Which sizes of your video somebody watches.
-    Layers { on: Vec<(&'static str, u64)> },
+    /// `sound` says how small your sound must be for the one with the slowest internet: 0 is normal.
+    Layers { on: Vec<(&'static str, u64)>, sound: u8 },
     Reaction { slot: usize, emoji: &'static str },
     Secret { from: u64, data: String },
     Chat { from: u64, data: String },
@@ -177,6 +202,8 @@ pub struct Entry {
     pub offer: String,
     pub state: Sending,
     pub key: String,
+    /// What their browser knows about their internet, in bit/s. Only when it is slow.
+    pub speed: Option<f64>,
 }
 
 #[derive(Default)]
@@ -540,8 +567,8 @@ mod tests {
         }
 
         fn enter(&mut self, rooms: &mut Rooms, how: How) -> Tell {
-            let state = Sending { muted: false, picture: Picture::Camera, turning: false, playing: false, recording: false, translating: false };
-            let entry = Entry { person: self.0.clone(), offer: "offer".into(), state, key: "key".into() };
+            let state = Sending { muted: false, picture: Picture::Camera, turning: false, playing: false, recording: false, translating: false, saving: Saving::Off };
+            let entry = Entry { person: self.0.clone(), offer: "offer".into(), state, key: "key".into(), speed: None };
             let entered = rooms.enter(entry, link(), how).unwrap();
             assert!(entered.is_none_or(|(code, _)| how == How::New || code == link()));
             self.heard().remove(0)
@@ -650,8 +677,8 @@ mod tests {
     fn only_the_maker_of_a_link_can_start_it_again() {
         let mut rooms = Rooms::new("secret".into());
         let (mut asha, mut ravi) = (Page::new(1, "asha"), Page::new(2, "ravi"));
-        let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false, translating: false };
-        let entry = |page: &Page| Entry { person: page.0.clone(), offer: "offer".into(), state, key: "key".into() };
+        let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false, translating: false, saving: Saving::Off };
+        let entry = |page: &Page| Entry { person: page.0.clone(), offer: "offer".into(), state, key: "key".into(), speed: None };
         let (code, _) = rooms.enter(entry(&asha), String::new(), How::New).unwrap().unwrap();
         assert!(is_code(&code) && asha.heard().contains(&Tell::Entered { room: code.clone() }));
         rooms.enter(entry(&ravi), code.clone(), How::Join).unwrap();
@@ -710,8 +737,8 @@ mod tests {
 
         // After a broken line he is back in the same room, also when the old line is still there.
         let again = |rooms: &mut Rooms, connection, user: &str| {
-            let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false, translating: false };
-            let entry = Entry { person: Page::new(connection, user).0, offer: "offer".into(), state, key: "key".into() };
+            let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false, translating: false, saving: Saving::Off };
+            let entry = Entry { person: Page::new(connection, user).0, offer: "offer".into(), state, key: "key".into(), speed: None };
             rooms.enter(entry, link(), How::Back).unwrap().unwrap().0
         };
         assert_eq!(again(&mut rooms, 4, "ravi"), at(2));

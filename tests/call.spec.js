@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join as path } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 
 const fake = readFileSync(new URL("./fake-login.js", import.meta.url), "utf8");
@@ -18,6 +19,8 @@ async function open(context, name, path = "/") {
   return page;
 }
 
+// Long messages of the server come packed.
+const readMessage = (data) => JSON.parse(typeof data === "string" ? data : gunzipSync(data));
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const heading = (page, name) => page.getByRole("heading", { name });
 // The big picture, or the first of the equal ones
@@ -503,7 +506,7 @@ const keepPeer = (context) => context.addInitScript(() => {
 const cheat = (page, change) => page.routeWebSocket("**/ws", (line) => {
   const server = line.connectToServer();
   server.onMessage((text) => {
-    const message = change(JSON.parse(text));
+    const message = change(readMessage(text));
     if (message) line.send(JSON.stringify(message));
   });
 });
@@ -1035,7 +1038,7 @@ test("a server cannot bring a chat message twice", async ({ context }) => {
     const server = line.connectToServer();
     server.onMessage((text) => {
       line.send(text);
-      if (JSON.parse(text).type === "chat") line.send(text);
+      if (readMessage(text).type === "chat") line.send(text);
     });
   });
   await lila.goto(`${link}?as=Lila Sen`);
@@ -1395,7 +1398,7 @@ test("the server cannot read what is drawn", async ({ context }) => {
   const [asha, link] = await start(context);
   const said = [];
   const ravi = await context.newPage();
-  ravi.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => said.push(String(payload))));
+  ravi.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => said.push(payload)));
   await ravi.goto(`${link}?as=Ravi Das`);
   await button(ravi, "Join the call").click();
   await button(asha, "Allow Ravi Das").click();
@@ -1406,7 +1409,7 @@ test("the server cannot read what is drawn", async ({ context }) => {
   await asha.keyboard.type("Secret plan");
   await asha.keyboard.press("Escape");
   await expect.poll(async () => (await drawn(ravi))[0]?.k).toBe("Secret plan");
-  const drawings = said.map((text) => JSON.parse(text)).filter(({ type }) => type === "draw");
+  const drawings = said.map(readMessage).filter(({ type }) => type === "draw");
   expect(drawings.length).toBeGreaterThan(0);
   for (const { data } of drawings) expect(Buffer.from(data, "base64").toString("latin1")).not.toMatch(/Secret|"e"/);
 });

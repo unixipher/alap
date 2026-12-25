@@ -5,7 +5,7 @@
 
 import { canBlur } from "./blur.js";
 import { Call, openCamera, SLOTS } from "./call.js";
-import { Captions } from "./captions.js";
+import { Captions, captionsAreHere } from "./captions.js";
 import * as chat from "./chat.js";
 import * as myNotes from "./my-notes.js";
 import { initials, paint } from "./paint.js";
@@ -379,7 +379,8 @@ async function enter(id, how) {
       wait: () => setState("asking"),
       entered,
       knocks: drawKnocks,
-      answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
+      answer: (sdp, number) => mine.accept(sdp, number).catch((error) => { console.error(error); mine.loseAfter(0); }),
+      resumed: () => mine.hurry(),
       people(people, main, now) {
         if (breakout !== null && breakout !== now) changeRoom(now);
         breakout = now;
@@ -393,12 +394,13 @@ async function enter(id, how) {
         return [group, " "]; // the space is for copying
       })),
       chat(from, message) {
+        if (typeof message?.said === "string") return hearWords(from, message.said.slice(0, 1000));
         stayAwake(); // shows the button with the number of new messages
         chat.receive(from, message);
       },
       draw: (from, message) => hearDrawing(from, message).catch((error) => console.warn(error)),
       reaction: (slot, emoji) => drawReaction(slots[slot].element, emoji),
-      layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
+      layers: (names, sound) => mine.setLayers(names, sound).catch((error) => console.warn(error)),
       out(reason) {
         leave();
         goHome();
@@ -539,6 +541,17 @@ function drawTime() {
   $("clock").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+// Between you and our server. Without `ms`, the line is broken.
+function drawPing(ms, strength) {
+  const element = $("ping");
+  const text = ms === null ? "No connection" : `Ping ${ms} ms, ${["", "weak", "fair", "good"][strength]} connection`;
+  element.hidden = false;
+  element.dataset.strength = strength;
+  element.title = text;
+  element.setAttribute("aria-label", text);
+  $("ping-time").textContent = ms === null ? "–" : `${ms} ms`;
+}
+
 // What the others just did: someone came or left, or turned their microphone or camera on or off.
 function changeOf(people) {
   const before = lastPeople;
@@ -642,10 +655,11 @@ function drawCall() {
       paint(slot.element.querySelector(".avatar"), person.name);
       slot.element.querySelector(".pill").textContent = person.name;
     }
-    if (big) setPerson(person.name, person.paused ? "Slow connection, video paused" : count);
+    if (big) setPerson(person.name, call?.saving !== "off" ? "Low data, without video" : person.paused ? "Slow connection, video paused" : person.saving === "text" ? "Reads the call, without sound" : count);
   });
   // With three people, you are a small picture on the others. With more, you have a tile of your own.
   drawRecording();
+  drawWords();
   $("you").style.gridArea = "";
   $("you").classList.toggle("main", iAmBig);
   if (iAmBig) $("you").style.gridArea = "";
@@ -706,7 +720,7 @@ async function openCall(name) {
       if (since) drawCall(); // it said "Reconnecting...", and now how many people there are
     },
     lost() {
-      if (!worked && ++lost > 3) {
+      if (!worked && ++lost > 1) { // each try takes long, and it already tried every way
         leave();
         goHome();
         return say("Could not connect. This network may block video calls.");
@@ -716,6 +730,15 @@ async function openCall(name) {
       room?.restart();
     },
     secret: (to, data) => room?.send({ type: "secret", to, data }),
+    repair: (offer, number) => room?.send({ type: "repair", offer, number }),
+    repairing() {
+      if (!since) return; // alone, there is nothing to miss
+      setStatus("Reconnecting...");
+      stayAwake();
+    },
+    stuck: () => room?.reconnect(),
+    ping: drawPing,
+    weak: () => call?.saving !== "text" && note("Your internet is very weak. In the smiley menu, Low data can turn your call into text.", 10_000),
     changed() {
       room?.send({ type: "state", state: mine.state });
       feedSounds();
@@ -726,6 +749,7 @@ async function openCall(name) {
   chat.start((keys, message) => mine.lock.chat(keys, message, (to, data) => {
     if (!room?.send({ type: "chat", to, data })) throw new Error("No line to the server");
   }));
+  $("ping").hidden = true;
   setState("connecting");
   setPerson(name ?? me.name, name ? "Connecting..." : "Your camera", name ? null : me.photo, !name);
   showLink(false);
@@ -734,7 +758,9 @@ async function openCall(name) {
   $("link").textContent = "";
   drawKnocks([]);
   mine.startWithBlur()?.catch((error) => console.warn(error));
+  asked = false;
   drawButtons();
+  drawWords();
   show("call");
   if (sound.wantsQuiet()) mine.useMicrophone(mine.microphone, true).catch((error) => console.warn(error));
   navigator.wakeLock?.request("screen").then((lock) => (mine.over ? lock.release() : (awake = lock)), () => {});
@@ -767,6 +793,7 @@ function leave() {
   board?.clear();
   $("board").hidden = true;
   stopCaptions();
+  globalThis.speechSynthesis?.cancel();
   forgetBreakouts();
   clearInterval(clock);
   since = 0;
@@ -786,6 +813,7 @@ $("end").onclick = () => {
 };
 addEventListener("pagehide", () => leave());
 
+let waits = false; // your video, as your internet is too slow
 function drawButtons() {
   if (!call) return;
   const { muted, camera, screen } = call;
@@ -796,8 +824,11 @@ function drawButtons() {
   $("you").classList.toggle("muted", muted);
   $("you").classList.toggle("screen", Boolean(screen));
   $("you").classList.toggle("off", !screen && !camera);
+  if (!waits && call.tooSlow && camera && !screen) note("Slow internet. Your video waits, so the others can hear you.", 6000);
+  waits = call.tooSlow;
   icon($("quiet"), "wave", "Noise cancellation", call.quiet);
   for (const button of $("levels").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.level === call.blur);
+  for (const button of $("savings").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.saving === call.saving);
   $("sharing").hidden = !screen;
   $("share").hidden = Boolean(screen) || !canShare;
   const { picture } = call;
@@ -815,7 +846,10 @@ whenPressed($("mic"), () => {
   sound.play(call.muted ? "off" : "on");
 });
 whenPressed($("camera"), async () => {
-  if (call.camera) {
+  if (call.saving !== "off") {
+    call.hadCamera = true;
+    await softly(() => save("off"));
+  } else if (call.camera) {
     if (!call.screen) keepPicture();
     await call.setCamera(false);
   } else if (call.screen) {
@@ -882,6 +916,10 @@ whenPressed($("flip"), () => {
 });
 whenPressed($("share"), async () => {
   await call.startSharing();
+  if (call?.saving !== "off") {
+    call.hadCamera = false;
+    await save("off"); // a screen needs a lot
+  }
   if (call?.screen && stage === "board") openStage(""); // everyone looks at the screen now
 });
 whenPressed($("unshare"), () => call.stopSharing());
@@ -940,6 +978,82 @@ for (const button of $("levels").querySelectorAll("button")) {
 }
 canBlur().then((yes) => ($("blur-option").hidden = !yes));
 
+// ---------- low data ----------
+//
+// "Voice" needs about 13 to 25 kbit/s, and "Text" almost nothing: words are written on the device of the person who
+// speaks, and only the words go out, locked like a chat message. Their device reads them aloud for you.
+
+for (const button of $("savings").querySelectorAll("button")) {
+  whenPressed(button, () => save(button.dataset.saving));
+}
+
+async function save(level) {
+  await call.setSaving(level);
+  if (level === "text") {
+    toggleMenu(false);
+    chat.toggle(true); // there is time to read here
+    globalThis.speechSynthesis?.cancel();
+  }
+  drawWords();
+}
+
+let captionsForWords = false; // they go when nobody needs your words any more
+let asked = false; // we looked if captions can start by themselves
+const readers = () => lastPeople.filter(({ saving }) => saving === "text");
+const mustWrite = () => Boolean(call && since && (call.saving === "text" || readers().length));
+
+// Someone cannot hear you, so your words must become text.
+function drawWords() {
+  if (!mustWrite()) {
+    $("words-needed").hidden = true;
+    asked = false;
+    if (captionsForWords) stopCaptions();
+    captionsForWords = false;
+    return;
+  }
+  if (canCaption && !asked && !captions) {
+    asked = true;
+    // They need 88 MB the first time, so they start by themselves only when they are here already.
+    captionsAreHere().then((yes) => yes && mustWrite() && !captions && writeWords()).catch((error) => console.warn(error));
+  }
+  const names = list(readers().map(({ name }) => name));
+  $("words-needed").hidden = Boolean(captions);
+  $("words-text").textContent = !canCaption ? (call.saving === "text" ? "No sound now. Write in the chat." : `${names} cannot hear you. Write in the chat.`)
+    : call.saving === "text" ? "No sound now. Write in the chat, or let your voice become text (loads 88 MB once)"
+    : `${names} cannot hear you. Send your words as text (loads 88 MB once)`;
+  $("write-words").hidden = !canCaption;
+}
+
+function writeWords() {
+  captionsForWords = true;
+  startCaptions();
+}
+$("write-words").onclick = writeWords;
+
+function sendWords(text) {
+  // What our own speakers read aloud is not what you say.
+  if (!text || !mustWrite() || globalThis.speechSynthesis?.speaking) return;
+  const people = call.saving === "text" ? lastPeople : readers();
+  call.lock.chat(people.map(({ key }) => key), { said: text }, (to, data) => {
+    if (!room?.send({ type: "chat", to, data })) throw new Error("No line to the server");
+  }).then(() => chat.hear("You", text, true)).catch((error) => {
+    console.warn(error);
+    note("Your last words were not sent.", 4000);
+  });
+}
+
+function hearWords(from, text) {
+  const person = lastPeople.find(({ id }) => id === from);
+  if (!person || !text) return;
+  showCaption(person.slot, text, true);
+  chat.hear(person.name, text);
+  if (call.saving === "text" || person.saving !== "text") return; // you hear them yourself, or want no sound
+  // Only a voice that is on this device. The others send the words to a company.
+  const voice = globalThis.speechSynthesis?.getVoices().filter(({ localService, lang }) => localService && lang.startsWith("en"))
+    .sort((a, b) => b.default - a.default)[0];
+  if (voice) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(text), { voice, lang: voice.lang }));
+}
+
 // ---------- live captions ----------
 
 const canCaption = !isMobile && "AudioWorkletNode" in window; // a phone may not have enough memory
@@ -954,6 +1068,14 @@ function drawCaptions(note = "") {
   $("captions-note").hidden = !note;
 }
 
+// Says something for a moment, at the place of the captions.
+let noteTimer = 0;
+function note(text, time) {
+  clearTimeout(noteTimer);
+  drawCaptions(text);
+  noteTimer = setTimeout(() => drawCaptions(), time);
+}
+
 async function startCaptions() {
   const mine = (captions = new Captions({
     loaded: (percent) => captions === mine && drawCaptions(`Loading captions, only this once: ${percent}%`),
@@ -966,6 +1088,7 @@ async function startCaptions() {
     },
   }));
   drawCaptions("Captions are starting...");
+  drawWords();
   feedSounds();
   await mine.start().catch((error) => console.warn(error));
   if (captions === mine) drawCaptions();
@@ -977,6 +1100,8 @@ function stopCaptions() {
   setLanguage("");
   for (const place of [...lines.keys()]) removeCaption(place);
   drawCaptions();
+  captionsForWords = false;
+  if (call) drawWords();
 }
 
 // The captions and the recording both need to hear everyone.
@@ -992,6 +1117,7 @@ function feedSounds() {
 function showCaption(place, text, isEnd) {
   const name = place === YOU ? "You" : slots[place].name;
   recorder?.hear(place, place === YOU ? me.name : name, text, isEnd);
+  if (place === YOU && isEnd) sendWords(text);
   if (lines.has(place) && lines.get(place).name !== name) removeCaption(place); // someone else is there now
   let line = lines.get(place);
   if (!line) {
@@ -1100,7 +1226,7 @@ function chooseLanguage(n) {
   atLanguage = n;
   const [code] = choices[n];
   if (code) {
-    captionsForRecording = false; // now it is your own choice
+    captionsForRecording = captionsForWords = false; // now it is your own choice
     if (!captions) startCaptions();
   }
   setLanguage(code);
@@ -1128,7 +1254,7 @@ $("translate").onclick = () => {
 if (canCaption) can("translations").then((yes) => ($("translate-option").hidden = !yes));
 
 $("captions").onclick = () => {
-  captionsForRecording = false; // now it is your own choice
+  captionsForRecording = captionsForWords = false; // now it is your own choice
   if (captions) stopCaptions();
   else startCaptions();
 };
@@ -1412,7 +1538,7 @@ function stopRecording() {
   recorder = null;
   old.info.names = [...new Set([...old.info.names, ...lastNames])];
   old.stop().then(loadRecordings).catch((error) => console.warn(error));
-  if (captionsForRecording) stopCaptions();
+  if (captionsForRecording && !mustWrite()) stopCaptions();
   captionsForRecording = false;
   if (call) {
     call.recording = false;

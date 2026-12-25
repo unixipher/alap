@@ -2,6 +2,12 @@
 // gets the sound of the call. The work happens in captions/, which loads only when you turn captions on.
 // When you turn them off, the worker goes, and its memory with it.
 
+// Whether the files are on this device already
+export async function captionsAreHere() {
+  const store = "caches" in window && (await caches.has("captions-1")) && (await caches.open("captions-1"));
+  return Boolean(store) && (await store.keys()).length >= 5; // see FILES in captions/worker.js
+}
+
 const PLACES = 8; // the others, and you
 
 // `on` has: loaded(percent), text(place, text, isEnd), broken()

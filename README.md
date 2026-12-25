@@ -25,6 +25,9 @@ The first time, it also loads the files for live captions with `./get-captions.s
 | `ADDRESS` | Where the server listens. Normally `127.0.0.1:5173`. |
 | `MEDIA_PORT` | The UDP port for video and sound. Normally `5180`. On a real server, open it in the firewall. |
 | `MEDIA_IP` | The address where browsers find that port. Normally the address of this computer in your network. On a real server, its public address. |
+| `RELAY_PORT` | The TCP port for networks that block UDP. Normally the same number as `MEDIA_PORT`. On a real server, open it in the firewall too. |
+| `RELAY_HOST`, `RELAY_CERT`, `RELAY_KEY` | A name that leads to your server, and the files with its certificate and key. With these, the same port also takes TLS, for networks that let only secure websites through. |
+| `RELAY_PUBLIC_PORT` | The port that browsers use for TLS, if it is another one. Strict networks let only `443` through, so send that to `RELAY_PORT`. |
 | `WEB` | The folder of the website. Normally `web`. |
 
 On a real domain, put a web server with HTTPS in front, because browsers allow the camera only over HTTPS.
@@ -34,7 +37,11 @@ It must pass on WebSockets and keep the `Host` header.
 
 - Up to 8 people can be in a call. The person who started it lets the others in. When they leave, the person who has been there longest does.
 - With two people, the other person fills the page in up to 1080p at 60 frames per second. With three, the two others are side by side. From four on, everyone has a tile of the same size. A shared screen is big, with the people in a row below.
-- On slow internet the bitrate goes down first, then the size of the picture. Sound goes on when video is not possible any more.
+- On slow internet the bitrate goes down first, then the size of the picture. Sound goes on when video is not possible any more. Below about 50 kbit/s your camera waits by itself, and the sound goes in fewer and longer packets: a voice then needs about 15 kbit/s instead of 60.
+- When the internet breaks or changes, such as from Wi-Fi to mobile data, the call repairs itself and goes on where it was. The others see you in the call for a minute meanwhile.
+- Beside the clock you see your ping: how long a packet needs to the server and back. The Wi-Fi icon has fewer arcs when the ping is high or much of your sound gets lost.
+- Low data, in the smiley menu, turns off all video ("Voice"), or the sound too ("Text"). In a call with someone who chose Text, each voice becomes words on the device of the person who speaks. Only the words go out, end-to-end encrypted like the chat. The others see them as captions, and their device reads them aloud if it has a voice of its own. This needs the files for captions, so on phones, people write in the chat.
+- Where UDP is blocked, video and sound go over TCP, or TLS if you set it up. This works by itself, but it is slower when packets get lost.
 - All video goes through the server, so it needs good internet: for each person up to about 15 Mbit/s in and 25 Mbit/s out.
 - Calls are end-to-end encrypted: the browsers lock video and sound for each other, and the server cannot open them. It still knows who is in a call, when, how loud they are, and their reactions. The keys go through the server too, locked. To be sure that it does not cheat, compare the security code in the smiley menu.
 - In the chat, you choose who gets each message: everyone, or one person. Messages are end-to-end encrypted too, and the server cannot tell what they say or whether they are private. They are not saved: people who join later do not see older messages, and they are gone when you leave or load the page again.
@@ -59,6 +66,7 @@ It must pass on WebSockets and keep the `Host` header.
 `cargo test --manifest-path server/Cargo.toml` tests the server.
 `tests/call.spec.js` tests real calls between browser pages with Playwright. It needs the server on port 5174,
 built with `--features test-login`. Never use that feature on a real server, because it accepts any login.
+`tests/network.spec.js` tests calls on bad internet, with a slow line that loses packets (`tests/bad-network.js`). It also needs `MEDIA_PORT=5181`.
 
 ## License
 
