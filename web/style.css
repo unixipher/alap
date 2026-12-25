@@ -14,7 +14,7 @@
   --gap: clamp(0.6rem, 2vw, 1.25rem);
   --round: clamp(1.75rem, 4vw, 3rem);
   --hover: 0.95;
-  --side: 0rem; /* the width of the chat */
+  --side: 0rem; /* the width of the chat, or of your notes */
   color-scheme: light;
 }
 [data-theme="dark"] {
@@ -621,6 +621,7 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
   .chatting .bar .circle { --size: 3rem; }
   .chatting .bar .avatar { display: none; }
 }
+@media (min-width: 56.01rem) and (max-width: 66rem) { .chatting .bar .circle { --size: 2.7rem; } }
 
 /* Live captions, above the buttons */
 #subtitles { grid-area: 1 / 1 / 2 / -1; z-index: 1; place-self: end center; display: grid; justify-items: center; gap: 0.35rem; max-width: min(46rem, 100% - 2rem); margin-bottom: 6.8rem; pointer-events: none; }
@@ -637,8 +638,13 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 /* The chat, at the right of the call. On a small page it covers the call. */
 .chatting { --side: 23rem; }
 .chatting #away { margin-right: calc(var(--side) + var(--gap)); }
-#chat { position: fixed; inset: var(--gap) var(--gap) var(--gap) auto; z-index: 4; display: flex; flex-direction: column; width: calc(var(--side) - var(--gap)); padding: 1rem; border-radius: 2rem; background: var(--panel); }
+:is(#chat, #my-notes) { position: fixed; inset: var(--gap) var(--gap) var(--gap) auto; z-index: 4; display: flex; flex-direction: column; width: calc(var(--side) - var(--gap)); padding: 1rem; border-radius: 2rem; background: var(--panel); }
 #chat > .row { padding-left: 0.4rem; }
+#my-notes { overflow: hidden; padding: 0; }
+#my-notes iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+#notes-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1.5rem; background: var(--panel); text-align: center; }
+[data-page="home"] #my-notes { border: 1px solid var(--line); box-shadow: 0 12px 50px rgba(31, 38, 41, 0.22); }
+#notes-option { display: none; }
 #messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.6rem; margin: 0.6rem 0; padding: 0; list-style: none; }
 #messages:empty::before { content: "Messages are end-to-end encrypted. They are gone when you leave the call."; margin: auto; padding: 0 1.5rem; color: var(--quiet); font-size: 0.95rem; text-align: center; text-wrap: balance; }
 #messages li { align-self: start; max-width: 90%; padding: 0.55rem 0.9rem 0.65rem; border-radius: 1.25rem; background: var(--soft); overflow-wrap: anywhere; }
@@ -672,10 +678,13 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 #chat-note { min-height: 1.3rem; margin-top: 0.4rem; padding: 0 0.6rem; font-size: 0.85rem; }
 #open-chat { position: relative; }
 .count { position: absolute; top: -0.15rem; right: -0.15rem; min-width: 1.35rem; padding: 0 0.3rem; border-radius: 99rem; background: var(--orange-text); color: var(--panel); font-size: 0.8rem; font-weight: 500; line-height: 1.35rem; text-align: center; }
-:is([data-state="asking"], [data-state="connecting"]) #open-chat { display: none; }
+:is([data-state="asking"], [data-state="connecting"]) :is(#open-chat, #open-notes, #notes-option) { display: none !important; }
 @media (max-width: 56rem) {
   .chatting { --side: 0rem; }
-  #chat { inset: 0; width: auto; padding-bottom: max(1rem, env(safe-area-inset-bottom)); border-radius: 0; }
+  :is(#chat, #my-notes) { inset: 0; width: auto; border-radius: 0; }
+  #chat { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  .bar #open-notes { display: none; }
+  #notes-option { display: flex; }
 }
 
 .top > .pill, .bar { transition: opacity 0.3s; }
@@ -730,7 +739,7 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 .small-window #call { gap: 0.3rem; padding: 0.3rem; --row: 26vh; }
 .small-window .person { border-radius: 1rem !important; }
 .small-window .top > :not(#recording, #translating), .small-window #link-bar, .small-window .who, .small-window .bar .avatar,
-.small-window :is(#rooms, #share, #open-board, #open-chat, #more, #menu, #flip, #draw, #board-tools) { display: none; }
+.small-window :is(#rooms, #share, #open-board, #open-chat, #open-notes, #more, #menu, #flip, #draw, #board-tools) { display: none; }
 .small-window .bar { width: auto; margin: 0.6rem; padding: 0.3rem; gap: 0.35rem; }
 .small-window .bar .circle { --size: 2.5rem; }
 .small-window #corner, .small-window .top { margin: 0.5rem; }

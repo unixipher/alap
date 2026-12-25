@@ -7,6 +7,7 @@ import { canBlur } from "./blur.js";
 import { Call, openCamera, SLOTS } from "./call.js";
 import { Captions } from "./captions.js";
 import * as chat from "./chat.js";
+import * as myNotes from "./my-notes.js";
 import { initials, paint } from "./paint.js";
 import * as account from "./login.js";
 import * as sound from "./sound.js";
@@ -92,7 +93,9 @@ function drawTheme() {
   icon($("theme"), isDark ? "sun" : "moon", $("theme-name").textContent);
   $("dark").setAttribute("aria-pressed", isDark);
   board?.draw();
+  myNotes.setTheme(theme);
 }
+$("notes-link").href = myNotes.NOTES;
 $("theme").onclick = $("dark").onclick = () => {
   localStorage.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   drawTheme();
@@ -344,6 +347,7 @@ async function loadRecordings() {
 }
 
 function lockRecordings() {
+  myNotes.forget();
   recordings.forget();
   recent = [];
   clearing = false;
@@ -413,6 +417,7 @@ async function enter(id, how) {
 
 function entered(id) {
   boardIsOld = true;
+  myNotes.start(id);
   sessionStorage.room = id;
   history.replaceState(null, "", `/${id}${location.search}`);
   $("link").textContent = `${location.host}/${id}`;
@@ -587,6 +592,7 @@ function drawPeople(people, main) {
     showLink(false);
   }
   remember(roomInLink(), lastNames);
+  myNotes.meet(lastNames);
   // What came last is what everyone looks at.
   if (stage === "board" && people.some(({ id, picture }) => picture === "screen" && before.find((old) => old.id === id)?.picture !== "screen")) stage = "";
   askForBoard();
@@ -679,6 +685,7 @@ async function findCameras() {
 
 async function openCall(name) {
   const stream = await openCamera();
+  myNotes.toggle(false); // of a call from before
   await findCameras().catch((error) => console.warn(error));
   lost = 0;
   worked = false;
@@ -752,6 +759,7 @@ function leave() {
   }
   document.title = "Alap";
   chat.end();
+  myNotes.end();
   stage = "";
   boardAnswer = null;
   $("you").classList.remove("main");
@@ -1208,6 +1216,8 @@ function showBoard() {
   if (notes.parentElement !== tile) tile.append(notes);
   board.show(notes, mark, stage === "screen" && !small);
 }
+
+$("menu-notes").onclick = () => { toggleMenu(false); myNotes.toggle(true); };
 
 for (const name of ["open-board", "menu-board"]) {
   whenPressed($(name), async () => {

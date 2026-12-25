@@ -2,6 +2,7 @@
 //
 // Messages live only in this page, and are gone when you leave the call.
 
+import * as myNotes from "./my-notes.js";
 import { paint } from "./paint.js";
 import * as sound from "./sound.js";
 
@@ -41,9 +42,10 @@ export function end() {
 
 export function toggle(open) {
   const hadFocus = $("chat").contains(document.activeElement);
+  if (open) myNotes.toggle(false); // there is room for one of them
   $("chat").hidden = !open;
   if (!open) toggleList(false);
-  document.body.classList.toggle("chatting", open);
+  document.body.classList.toggle("chatting", open || !$("my-notes").hidden);
   button.setAttribute("aria-expanded", open);
   if (open) {
     setUnread(0);

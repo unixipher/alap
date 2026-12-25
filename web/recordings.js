@@ -10,7 +10,7 @@ const NAME = "alap";
 const BATCH = 8; // pieces to read at once
 const words = new TextEncoder();
 
-let account = null; // { owner, key } of the person who is logged in
+let account = null; // { owner, key, notes } of the person who is logged in
 let turn = 0; // goes up when someone logs in or out
 let opened = null;
 let unlocking = null;
@@ -59,10 +59,18 @@ async function getKey() {
   const use = (info) => ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: words.encode(`alap ${info}`) });
   const key = await crypto.subtle.deriveKey(use("lock"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   // Tells which recordings are ours, without telling who we are
-  const mark = new Uint8Array(await crypto.subtle.deriveBits(use("owner"), base, 128));
+  const mark = async (info) => Array.from(new Uint8Array(await crypto.subtle.deriveBits(use(info), base, 128)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const owner = await mark("owner");
+  const notes = { key: await crypto.subtle.deriveKey(use("notes lock"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]), owner: await mark("notes owner") };
   if (mine !== turn) return false;
-  account = { key, owner: Array.from(mark, (byte) => byte.toString(16).padStart(2, "0")).join("") };
+  account = { key, owner, notes };
   return true;
+}
+
+// What the Notes app needs to open your notes. It is another key, so it cannot open recordings with it.
+export async function notesAccount() {
+  await unlocking?.catch(() => {});
+  return account?.notes ?? null;
 }
 
 export function forget() {

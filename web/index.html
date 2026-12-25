@@ -81,6 +81,7 @@
   <symbol id="i-dash" viewBox="0 0 24 24"><path d="M2 12h4M10 12h4M18 12h4"/></symbol>
   <symbol id="i-front" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 20h16"/></symbol>
   <symbol id="i-behind" viewBox="0 0 24 24"><path d="M12 9v12M7 16l5 5 5-5M4 4h16"/></symbol>
+  <symbol id="i-notes" viewBox="0 0 24 24"><path d="M19 11V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M8 8h7M8 12h4M13 21l.6-3 5.6-5.6a1.7 1.7 0 0 1 2.4 2.4L16 20.4Z"/></symbol>
   <symbol id="i-page" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9ZM13 3v6h6M12 12v6M9 15h6"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9ZM19 3v4M17 5h4M19 17v4M17 19h4"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
@@ -102,6 +103,7 @@
     <strong id="account-name"></strong>
     <span class="quiet" id="account-email"></span>
     <div class="choices">
+      <label class="caption"><a class="circle" id="notes-link" target="_blank" rel="noopener" aria-label="My notes"><svg><use href="#i-notes"/></svg></a>My notes</label>
       <label class="caption"><button class="circle" id="theme" aria-label="Dark mode"><svg><use href="#i-moon"/></svg></button><span id="theme-name">Dark mode</span></label>
       <label class="caption"><button class="circle" id="logout" aria-label="Log out"><svg><use href="#i-out"/></svg></button>Log out</label>
     </div>
@@ -436,11 +438,13 @@
     <button class="circle" id="share" aria-label="Share your screen"><svg><use href="#i-screen"/></svg></button>
     <button class="circle" id="open-board" aria-label="Whiteboard" title="Whiteboard" aria-pressed="false"><svg><use href="#i-board"/></svg></button>
     <button class="circle" id="open-chat" aria-label="Chat" aria-expanded="false" aria-controls="chat"><svg><use href="#i-chat"/></svg><span class="count" hidden></span></button>
+    <button class="circle" id="open-notes" aria-label="My notes" title="My notes, only for you" aria-expanded="false" aria-controls="my-notes"><svg><use href="#i-notes"/></svg></button>
     <button class="circle" id="more" aria-label="Reactions and more" aria-expanded="false" aria-controls="menu"><svg><use href="#i-smile"/></svg></button>
     <button class="circle stop" id="end" aria-label="End call"><svg><use href="#i-end"/></svg></button>
     <div id="menu" hidden>
       <div id="reactions"></div>
       <label class="option" id="board-option">Whiteboard <button class="circle" id="menu-board" aria-label="Whiteboard"><svg><use href="#i-board"/></svg></button></label>
+      <label class="option" id="notes-option">My notes <button class="circle" id="menu-notes" aria-label="My notes"><svg><use href="#i-notes"/></svg></button></label>
       <label class="option" id="rooms-option" hidden>Breakout rooms <button class="circle" id="menu-rooms" aria-label="Breakout rooms"><svg><use href="#i-rooms"/></svg></button></label>
       <label class="option">Noise cancellation <button class="circle" id="quiet" aria-label="Noise cancellation"><svg><use href="#i-wave"/></svg></button></label>
       <label class="option" id="record-option" hidden>Record this call <button class="circle" id="record" aria-label="Record this call"><svg><use href="#i-record"/></svg></button></label>
@@ -485,6 +489,11 @@
     </div>
     <p class="quiet" id="chat-note" role="status"></p>
   </form>
+</aside>
+
+<!-- The Notes app opens in here. See my-notes.js. -->
+<aside id="my-notes" aria-label="My notes" hidden>
+  <div id="notes-wait"><p class="quiet" id="notes-text" role="status"></p><button class="circle small" id="close-notes" aria-label="Close your notes"><svg><use href="#i-close"/></svg></button></div>
 </aside>
 
 <main class="page" id="away">

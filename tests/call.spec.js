@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { hkdfSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -2041,4 +2042,92 @@ test("choose a day with the keyboard, but never one that is over", async ({ cont
     expect(shapes.length > 5 && shapes.every(Boolean)).toBe(true);
     await asha.keyboard.press("Escape");
   }
+});
+
+// ---------- your own notes ----------
+
+// Notes is another app with tests of its own, so a small page takes its place. It remembers what Alap says.
+const NOTES = `<textarea aria-label="Words"></textarea><button onclick="say({ type: 'close' })">Close</button><script>
+  const say = (message) => parent.postMessage(message, "*");
+  window.heard = [];
+  addEventListener("message", ({ data }) => {
+    heard.push(data);
+    if (data.type === "call") say({ type: "written", yes: false });
+  });
+  document.querySelector("textarea").oninput = ({ target }) => say({ type: "written", yes: Boolean(target.value) });
+  say({ type: "ready" });
+</script>`;
+const showNotes = (context) => context.route("http://localhost:5190/**", (route) => route.fulfill({ contentType: "text/html", body: NOTES }));
+const notesOf = (page) => page.frameLocator("#my-notes iframe:not([hidden])");
+const heardBy = (page) => notesOf(page).locator("body").evaluate(() => heard.map(({ account, ...rest }) => ({ ...rest, owner: account?.owner, locked: account?.key.extractable === false })));
+
+test("your own notes open beside the call, and stay when it ends if you wrote something", async ({ context, request }) => {
+  await showNotes(context);
+  const [asha, link] = await start(context);
+  await expect(asha.locator("iframe")).toHaveCount(0); // it loads only when someone wants it
+  const ravi = await join(context, asha, link, "Ravi Das");
+  await button(asha, "My notes").click();
+  await notesOf(asha).getByLabel("Words").fill("Ask about the budget");
+  const [call] = await heardBy(asha);
+  expect(call).toMatchObject({ type: "call", room: link.slice(1), names: ["Ravi Das"], theme: "light", locked: true });
+
+  // Notes makes the same mark by itself from the same key, or it could not find these notes later
+  const answer = await request.post("/recording-key", { headers: { origin: "http://localhost:5174", authorization: "Bearer Asha Sen" } });
+  const mark = hkdfSync("sha256", await answer.body(), Buffer.alloc(32), "alap notes owner", 16);
+  expect(call.owner).toBe(Buffer.from(mark).toString("hex"));
+
+  // The chat and the notes take turns at the side, and nothing is loaded again
+  await button(asha, "Chat").click();
+  await expect(asha.locator("#my-notes")).toBeHidden();
+  await button(asha, "My notes").click();
+  await expect(asha.locator("#chat")).toBeHidden();
+  await expect(notesOf(asha).getByLabel("Words")).toHaveValue("Ask about the budget");
+
+  // Someone else comes, and the notes hear the name
+  await join(context, asha, link, "Mina Roy");
+  await expect.poll(async () => (await heardBy(asha)).findLast(({ type }) => type === "names")?.names).toEqual(["Ravi Das", "Mina Roy"]);
+
+  // Ravi opened the notes and wrote nothing
+  await button(ravi, "My notes").click();
+  await expect(notesOf(ravi).getByLabel("Words")).toBeVisible();
+  await button(ravi, "End call").click();
+  await expect(heading(ravi, /Start a call/)).toBeVisible();
+  await expect(ravi.locator("#my-notes")).toBeHidden();
+
+  await notesOf(asha).getByRole("button", { name: "Close" }).click();
+  await expect(asha.locator("#my-notes")).toBeHidden();
+  await button(asha, "End call").click();
+  await expect(heading(asha, /Start a call/)).toBeVisible();
+  await expect(notesOf(asha).getByLabel("Words")).toHaveValue("Ask about the budget");
+  expect((await heardBy(asha)).map(({ type }) => type)).toContain("over");
+  await notesOf(asha).getByRole("button", { name: "Close" }).click();
+  await expect(asha.locator("#my-notes")).toBeHidden();
+  await expect(asha.locator("iframe")).toHaveCount(0);
+});
+
+test("a logout takes the notes away", async ({ context }) => {
+  await showNotes(context);
+  const [asha] = await start(context);
+  await button(asha, "My notes").click();
+  await notesOf(asha).getByLabel("Words").fill("Buy a bicycle");
+  await button(asha, "End call").click();
+  await expect(asha.locator("#my-notes")).toBeVisible();
+  await asha.locator("#logout").evaluate((button) => button.click()); // the notes cover it, but it may also happen in another tab
+  await expect(asha.locator("#login")).toBeVisible();
+  await expect(asha.locator("#my-notes")).toBeHidden();
+  await expect(asha.locator("iframe")).toHaveCount(0);
+});
+
+test("when the notes do not open, it says so, and the call goes on", async ({ context }) => {
+  await context.route("http://localhost:5190/**", (route) => route.abort());
+  const [asha] = await start(context);
+  await button(asha, "My notes").click();
+  await expect(asha.getByText("One moment...").last()).toBeVisible();
+  await expect(asha.getByText(/^Your notes do not open/)).toBeVisible({ timeout: 13_000 });
+  await showNotes(context);
+  await button(asha, "Close your notes").click();
+  await button(asha, "My notes").click();
+  await expect(notesOf(asha).getByLabel("Words")).toBeVisible();
+  await expect(asha.locator("#notes-wait")).toBeHidden();
+  await expect(button(asha, "End call")).toBeVisible();
 });
