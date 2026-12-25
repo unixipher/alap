@@ -23,6 +23,7 @@ import * as schedule from "./schedule.js";
 
 let small = null; // the small window, when the call is in it
 const $ = (id) => document.getElementById(id) ?? small?.document.getElementById(id);
+const TITLE = document.title; // search engines read it too
 
 let me = null;
 let call = null; // your camera and the connection
@@ -702,7 +703,7 @@ function drawKnocks(people) {
     yes.onclick = () => room?.send({ type: "allow", id, yes: true });
     return knock;
   }));
-  document.title = people.length ? `${people[0].name} wants to join` : "Alap";
+  document.title = people.length ? `${people[0].name} wants to join` : TITLE;
 }
 
 // ---------- the call page ----------
@@ -1011,7 +1012,7 @@ function leave() {
     element.querySelector("video").srcObject = null;
     stream.getTracks().forEach((track) => stream.removeTrack(track));
   }
-  document.title = "Alap";
+  document.title = TITLE;
   chat.end();
   myNotes.end();
   stage = "";

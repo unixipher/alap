@@ -50,7 +50,10 @@ async function join(context, host, link, name) {
   return page;
 }
 
-test("search engines find the first page, and never a call", async ({ request }) => {
+test("search engines find the first page, and never a call", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.locator("body")).not.toHaveAttribute("data-page", "loading");
+  await expect(page).toHaveTitle("Alap: private video calls in your browser");
   const home = await request.get("/");
   expect(home.headers()["x-robots-tag"]).toBeUndefined();
   expect(home.headers().link).toBe('<http://localhost:5174/>; rel="canonical"');
