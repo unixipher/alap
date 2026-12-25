@@ -886,9 +886,14 @@ const painted = () => new Promise((done) => {
   setTimeout(done, 200); // nothing gets painted while the page is hidden
 });
 
-// Safari may draw a new video in a small box until something on the page moves. So move it a little.
+// Safari may draw a new video in a small box, as if the phone was on its side, until something on the page moves.
+// So the video gets a new place on the page, and moves a little.
 async function settle(video) {
   await newPicture(video);
+  video.style.display = "none";
+  video.getBoundingClientRect(); // now, before anyone sees it
+  video.style.display = "";
+  if (video.paused && video.srcObject) video.play().catch(() => {});
   video.style.scale = "1.001";
   await painted();
   video.style.scale = "";
@@ -1554,11 +1559,23 @@ function drawRecording() {
   if (recorder) names.unshift("You");
   $("recording").hidden = !names.length;
   const text = names.length ? `${list(names)} ${names.length > 1 || recorder ? "are" : "is"} recording` : "";
-  if ($("recording-by").textContent !== text) $("recording-by").textContent = text;
+  if ($("recording-by").textContent !== text) {
+    $("recording-by").textContent = $("recording").title = text;
+    if (text) sayWhoRecords();
+  }
   $("stop-recording").hidden = !recorder;
   $("record").setAttribute("aria-pressed", Boolean(recorder));
 }
 
+// The whole sentence for a moment, and then only "REC", as it would cover a lot of a phone.
+let shorter = 0;
+function sayWhoRecords() {
+  $("recording").classList.remove("short");
+  clearTimeout(shorter);
+  shorter = setTimeout(() => $("recording").classList.add("short"), 6000);
+  stayAwake();
+}
+$("recording").onclick = sayWhoRecords;
 $("stop-recording").onclick = stopRecording;
 whenPressed($("record"), () => (recorder ? stopRecording() : startRecording()));
 
@@ -1752,6 +1769,7 @@ const systemButtons = {
   togglecamera: () => $("camera").click(),
   hangup: () => $("end").click(),
 };
+let settling = 0;
 // A phone stops the camera while you are away. When it is back, your picture starts anew, in the right size.
 function refreshMine() {
   const mine = $("mine");
@@ -1759,9 +1777,18 @@ function refreshMine() {
   if (document.hidden || small || !track) return;
   mine.srcObject = new MediaStream([track]);
   mine.play().catch(() => {});
+  // The camera may turn its picture a moment after the first one comes.
+  clearInterval(settling);
+  let left = 5;
   settle(mine);
+  settling = setInterval(() => {
+    if (!left-- || document.hidden || small || !mine.srcObject) return clearInterval(settling);
+    settle(mine);
+  }, 800);
 }
 const isPhone = matchMedia("(pointer: coarse)").matches;
+if (isPhone) $("mine").addEventListener("resize", () => settle($("mine"))); // also when you turn the phone
+addEventListener("pageshow", ({ persisted }) => isPhone && persisted && refreshMine());
 document.addEventListener("visibilitychange", () => {
   if (isPhone) refreshMine();
   if (!document.hidden && openedItself) stopFloating();
@@ -1772,9 +1799,16 @@ let idle = 0;
 function stayAwake() {
   $("call").classList.remove("still");
   clearTimeout(idle);
-  idle = setTimeout(() => $("menu").hidden && $("call").classList.add("still"), 3500);
+  idle = setTimeout(() => {
+    if (!$("menu").hidden) return;
+    const notice = [...document.querySelectorAll("#recording, #translating, #words-needed")].filter(({ hidden }) => !hidden);
+    const up = Math.min(...notice.map(({ offsetTop }) => offsetTop)) - ($("time").parentElement.offsetTop);
+    $("time").parentElement.style.setProperty("--up", `${notice.length ? -Math.max(up, 0) : 0}px`);
+    $("call").classList.add("still");
+  }, 3500);
 }
 for (const event of ["pointermove", "pointerdown", "keydown"]) $("call").addEventListener(event, stayAwake);
+addEventListener("resize", () => since && stayAwake()); // what stays may have another place now
 // A browser may not start sound by itself. Then the next tap does it.
 function playAll() {
   for (const { element } of slots) {

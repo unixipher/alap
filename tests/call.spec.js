@@ -2138,3 +2138,43 @@ test("when the notes do not open, it says so, and the call goes on", async ({ co
   await expect(asha.locator("#notes-wait")).toBeHidden();
   await expect(button(asha, "End call")).toBeVisible();
 });
+
+test("on a phone, the top stays in one row, a recording gets short, and your picture starts anew when you come back", async ({ browser }) => {
+  const people = await Promise.all([{ viewport: { width: 1280, height: 720 } }, { viewport: { width: 375, height: 700 }, isMobile: true, hasTouch: true }].map((options) => browser.newContext(options)));
+  for (const person of people) await person.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  const [asha, link] = await start(people[0], "Rima Sen");
+  const lila = await open(people[1], "Kabir Das", link);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Kabir Das").click();
+  await videoMoves(main(lila));
+
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Record this call").click();
+  const notice = lila.locator("#recording");
+  await expect(lila.getByText("Rima Sen is recording")).toBeVisible();
+  const dot = await notice.locator(".dot").boundingBox();
+  expect(dot.width).toBeCloseTo(dot.height, 1);
+  await expect(notice).toHaveClass(/short/, { timeout: 10_000 });
+  await notice.tap();
+  await expect(notice).not.toHaveClass(/short/); // who it is
+  await expect(notice).toHaveClass(/short/, { timeout: 10_000 });
+
+  const place = (id) => lila.evaluate((id) => document.getElementById(id).getBoundingClientRect().toJSON(), id);
+  await lila.touchscreen.tap(180, 400);
+  await expect(lila.locator("#call")).not.toHaveClass(/still/);
+  await lila.evaluate(() => { document.getElementById("clock").textContent = "62:25"; document.getElementById("ping-time").textContent = "640 ms"; });
+  const [time, button_, you] = [await place("time"), await place("open-link"), await place("you")];
+  expect(button_.top).toBeCloseTo(time.top, 0);
+  expect(button_.right).toBeLessThan(you.left);
+  // It takes the place of what fades away
+  await expect(lila.locator("#call")).toHaveClass(/still/, { timeout: 10_000 });
+  await expect.poll(async () => Math.round((await place("recording")).top)).toBe(Math.round(time.top));
+
+  const stream = () => lila.evaluate(() => document.getElementById("mine").srcObject.id);
+  const before = await stream();
+  await lila.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(await stream()).not.toBe(before);
+  await videoMoves(lila.locator("#mine"));
+  await expect.poll(() => lila.evaluate(() => document.getElementById("mine").style.cssText.replace(/\s/g, "")), { timeout: 15_000 }).toBe("");
+  await Promise.all(people.map((person) => person.close()));
+});
