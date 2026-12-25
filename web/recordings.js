@@ -141,7 +141,9 @@ export async function changeRecent(work = (calls) => calls) {
 // At once, so nothing is left when the page closes right after this
 export function clearRecent() {
   localStorage.removeItem("recent");
-  if (account) localStorage.removeItem(`recent ${account.owner}`);
+  if (!account) return;
+  localStorage.removeItem(`recent ${account.owner}`);
+  noteDeleted(account, (now) => ({ ...now, cleared: Date.now() }));
 }
 
 // ---------- saving ----------
@@ -179,10 +181,90 @@ export async function saveSummary(id, summary) {
   });
 }
 
-export const remove = (id) => change((calls, pieces) => {
-  calls.delete(id);
-  pieces.delete(IDBKeyRange.bound([id], [id, []]));
-});
+export async function remove(id) {
+  const mine = account;
+  await change((calls, pieces) => {
+    calls.delete(id);
+    pieces.delete(IDBKeyRange.bound([id], [id, []]));
+  });
+  if (mine) noteDeleted(mine, ({ calls, ...rest }) => ({ ...rest, calls: [...calls, id] }));
+}
+
+// ---------- for the backup ----------
+//
+// See backup.js. What you delete here gets deleted there too, with the next backup.
+
+export const owner = () => account?.owner;
+export function deleted() {
+  const none = { calls: [], cleared: 0 };
+  try {
+    return { ...none, ...JSON.parse(localStorage[`deleted ${account.owner}`]) };
+  } catch {
+    return none;
+  }
+}
+function noteDeleted(who, work) {
+  if (who === account) localStorage[`deleted ${who.owner}`] = JSON.stringify(work(deleted()));
+}
+export function forgetDeleted(gone, cleared) {
+  if (account) noteDeleted(account, (now) => ({ calls: now.calls.filter((id) => !gone.includes(id)), cleared: now.cleared > cleared ? now.cleared : 0 }));
+}
+
+// Something small that only this account can read here
+export async function readMine(name) {
+  await unlocking?.catch(() => {});
+  const mine = account;
+  const saved = mine && localStorage[`${name} ${mine.owner}`];
+  if (!saved) return null;
+  try {
+    const { iv, data } = JSON.parse(saved);
+    return JSON.parse(new TextDecoder().decode(await open(mine, name, { iv: bytes(iv), data: bytes(data) })));
+  } catch (error) {
+    console.warn(`Could not open: ${name}`, error);
+    return null;
+  }
+}
+export async function writeMine(name, value) {
+  const mine = account;
+  if (!mine) throw new Error("Please log in again.");
+  if (value === null) return localStorage.removeItem(`${name} ${mine.owner}`);
+  const { iv, data } = await lock(mine, name, words.encode(JSON.stringify(value)));
+  const letters = Array.from(new Uint8Array(data), (byte) => String.fromCharCode(byte)).join("");
+  localStorage[`${name} ${mine.owner}`] = JSON.stringify({ iv: text(iv), data: btoa(letters) });
+}
+
+export async function* pieces(id) {
+  const mine = account;
+  for (let n = 0; ; n++) {
+    const locked = await answer((await database()).transaction("pieces").objectStore("pieces").get([id, n]));
+    if (mine !== account || !mine) throw new Error("Log in with the account that recorded this");
+    if (!locked) return;
+    yield new Uint8Array(await open(mine, `${id} ${n}`, locked));
+  }
+}
+
+// A call from the backup. Its video may come later, or never.
+export async function bringBack({ id, ...info }, summary) {
+  const mine = account;
+  if (!mine) throw new Error("Please log in again.");
+  const about = await lock(mine, `${id} about`, words.encode(JSON.stringify(info)));
+  const extra = summary ? { summary: await lock(mine, `${id} summary`, words.encode(JSON.stringify(summary))) } : {};
+  await change((calls) => calls.put({ id, owner: mine.owner, about, ...extra }));
+  noteDeleted(mine, (now) => ({ ...now, calls: now.calls.filter((gone) => gone !== id) }));
+}
+export async function bringVideo({ id, ...info }, parts) {
+  const mine = account;
+  if (!mine) throw new Error("Please log in again.");
+  await change((calls, pieces) => pieces.delete(IDBKeyRange.bound([id], [id, []]))); // half of it, from before
+  let n = 0;
+  for await (const part of parts) {
+    const piece = await lock(mine, `${id} ${n}`, part);
+    await change((calls, pieces) => pieces.put(piece, [id, n]));
+    n++;
+  }
+  const about = await lock(mine, `${id} about`, words.encode(JSON.stringify(info)));
+  await change((calls) => (calls.get(id).onsuccess = ({ target }) => target.result?.owner === mine.owner && calls.put({ ...target.result, about })));
+}
 
 // ---------- reading ----------
 

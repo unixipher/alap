@@ -98,7 +98,7 @@ h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
 /* ---------- pages: one big white panel ---------- */
 
 .page, #call { display: none; }
-[data-page="loading"] #loading, [data-page="login"] #login, [data-page="home"] #home, [data-page="join"] #join, [data-page="schedule"] #schedule, [data-page="watch"] #watch { display: flex; }
+[data-page="loading"] #loading, [data-page="login"] #login, [data-page="home"] #home, [data-page="join"] #join, [data-page="schedule"] #schedule, [data-page="backup"] #backup, [data-page="watch"] #watch { display: flex; }
 [data-page="call"] #call, .away[data-page="call"] #away { display: flex; }
 [data-page="call"] #call { display: grid; }
 [data-page="call"] header { display: none; }
@@ -236,6 +236,35 @@ header > * { pointer-events: auto; }
 #plan-bar { max-width: 100%; margin-top: 0.4rem; padding: 0.3rem 0.3rem 0.3rem 1.2rem; gap: 0.8rem; background: var(--soft); }
 #plan-bar .circle { background: var(--panel); }
 #plan-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- the backup ---------- */
+
+#backup > .row { width: min(100%, 26rem); gap: 0.8rem; justify-content: start; }
+#backup h2 { font-size: 1.5rem; letter-spacing: -0.025em; }
+#backup section { display: none; width: min(100%, 26rem); flex-direction: column; align-items: center; gap: clamp(0.6rem, 2vh, 1.1rem); }
+[data-step="start"] [data-for="start"], [data-step="new"] [data-for="new"], [data-step="code"] [data-for="code"], [data-step="open"] [data-for="open"], [data-step="busy"] [data-for="busy"], [data-step="ready"] [data-for="ready"] { display: flex !important; }
+#backup form { display: grid; gap: 0.6rem; width: 100%; }
+#backup input { min-width: 0; height: 2.75rem; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+#backup .field, .field-bar { width: 100%; padding: 0 1.3rem; border-radius: 99rem; background: var(--soft) !important; }
+.field-bar { padding: 0.3rem 0.3rem 0.3rem 1.3rem !important; }
+.field-bar input { flex: 1; }
+#backup .field:focus, .field-bar:focus-within { box-shadow: 0 0 0 2px var(--orange); }
+#backup ::placeholder { color: var(--quiet); }
+#recovery { padding: 0.9rem 1.4rem; border-radius: 1.5rem; background: var(--tint); color: var(--orange-text); font: 500 1.15rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.04em; line-height: 1.7; user-select: all; }
+#recovery span { white-space: nowrap; }
+.actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.6rem; width: 100%; }
+.actions > div { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+.actions .caption { font-size: 0.9rem; line-height: 1.2; }
+#with-videos { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0.5rem 0.5rem 0.5rem 1.3rem; border-radius: 99rem; background: var(--soft); text-align: left; cursor: pointer; }
+#with-videos small { display: block; font-size: 0.85rem; }
+#with-videos .circle:not([aria-pressed="true"]) { background: var(--panel); }
+#backup progress { appearance: none; width: 100%; height: 0.5rem; border: 0; border-radius: 99rem; overflow: hidden; background: var(--empty); }
+#backup progress::-webkit-progress-bar { background: var(--empty); }
+#backup progress::-webkit-progress-value { border-radius: 99rem; background: var(--orange); }
+#backup progress::-moz-progress-bar { border-radius: 99rem; background: var(--orange); }
+#lost { font-weight: 400; color: var(--quiet); }
+#backup-ask { gap: 0.6rem; padding: 0.4rem 0.4rem 0.4rem 1.2rem; background: var(--soft); text-align: left; }
+#backup-ask .circle:not(.stop) { background: var(--panel); }
 
 /* ---------- the footer, and the pages with a lot of text ---------- */
 

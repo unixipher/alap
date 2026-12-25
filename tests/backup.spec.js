@@ -1,0 +1,299 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+
+// The backup in Google Drive. Google and the Notes app are not real here, and the rest is.
+// The server must run with GOOGLE_CLIENT_ID=test
+
+const fake = readFileSync(new URL("./fake-login.js", import.meta.url), "utf8");
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const PASSWORD = "seven green lamps";
+
+const GOOGLE = `window.google = { accounts: { oauth2: {
+  hasGrantedAllScopes: () => !window.saysNo,
+  initTokenClient: (options) => ({ requestAccessToken() {
+    window.scope = options.scope;
+    setTimeout(() => options.callback({ access_token: "pass", expires_in: 3600 }), 20);
+  } }),
+} } };`;
+
+// Keeps notes in the page, as the real one does
+const NOTES = `<script>
+  const notes = () => JSON.parse(localStorage.notes ?? "[]");
+  addEventListener("message", ({ data }) => {
+    if (data.type === "read all") parent.postMessage({ type: "backup", notes: notes(), gone: [] }, "*");
+    if (data.type === "bring back") { localStorage.notes = JSON.stringify(data.notes); parent.postMessage({ type: "backup", count: data.notes.length }, "*"); }
+  });
+  parent.postMessage({ type: "ready" }, "*");
+</script>`;
+
+// The part of Google Drive that we use, in memory
+class Drive {
+  files = new Map(); // id -> { id, name, data }
+  uploads = new Map();
+  count = 0;
+  problem = null; // for the next question
+  asked = [];
+  show = ({ id, name, data }) => ({ id, name, size: String(data.length), md5Checksum: `${id} ${this.sum(data)}` });
+  sum = (data) => data.reduce((sum, byte) => (sum * 31 + byte) % 1_000_000_007, 7);
+  answer = async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*", "access-control-expose-headers": "*" };
+    const reply = (status, json, more = {}) => route.fulfill({ status, headers: { ...headers, ...more }, ...(Buffer.isBuffer(json) ? { body: json } : json === undefined ? {} : { json }) });
+    if (request.method() === "OPTIONS") return reply(200);
+    this.asked.push(`${request.method()} ${url.pathname}`);
+    if (this.problem) {
+      const [status, reason] = this.problem;
+      this.problem = null;
+      return reply(status, { error: { errors: [{ reason }] } });
+    }
+    const body = request.postDataBuffer() ?? Buffer.alloc(0);
+    const upload = url.searchParams.get("upload");
+    if (upload) {
+      const file = this.uploads.get(upload);
+      const [, from, to, all] = request.headers()["content-range"].match(/^bytes (\d+)-(\d+)\/(.+)$/);
+      if (Number(from) !== file.data.length || Number(to) - from + 1 !== body.length) return reply(400);
+      if (all === "*" && body.length % (256 * 1024)) return reply(400, { error: { errors: [{ reason: "badSize" }] } });
+      file.data = Buffer.concat([file.data, body]);
+      if (all === "*") return reply(308);
+      this.files.set(file.id, file);
+      return reply(200, this.show(file));
+    }
+    expect(request.headers().authorization).toBe("Bearer pass");
+    const id = url.pathname.split("/files/")[1];
+    const file = this.files.get(id);
+    if (request.method() === "GET" && !id) return reply(200, { files: [...this.files.values()].map(this.show) });
+    if (request.method() === "GET") {
+      const range = request.headers().range?.match(/bytes=(\d+)-(\d+)/);
+      return range ? reply(206, file.data.subarray(Number(range[1]), Number(range[2]) + 1)) : reply(200, file.data);
+    }
+    if (request.method() === "DELETE") return this.files.delete(id), reply(204);
+    if (request.method() === "PATCH") return (file.data = body), reply(200, this.show(file));
+    const next = String(++this.count);
+    if (url.searchParams.get("uploadType") === "resumable") {
+      this.uploads.set(next, { id: next, name: JSON.parse(body).name, data: Buffer.alloc(0) });
+      return reply(200, undefined, { location: `https://www.googleapis.com/upload/drive/v3/files?upload=${next}` });
+    }
+    const line = request.headers()["content-type"].match(/boundary=(.+)$/)[1];
+    const [, about, rest] = body.toString("latin1").split(`--${line}`);
+    expect(JSON.parse(about.split("\r\n\r\n")[1]).parents).toEqual(["appDataFolder"]);
+    const made = { id: next, name: JSON.parse(about.split("\r\n\r\n")[1]).name, data: Buffer.from(rest.slice(rest.indexOf("\r\n\r\n") + 4, -2), "latin1") };
+    this.files.set(next, made);
+    return reply(200, this.show(made));
+  };
+}
+
+// Another device: it has nothing, but the same Google Drive.
+async function device(browser, drive, name = "Tara Roy") {
+  const context = await browser.newContext();
+  await context.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  await context.route("https://accounts.google.com/**", (route) => route.fulfill({ contentType: "text/javascript", body: GOOGLE }));
+  await context.route("http://localhost:5190/**", (route) => route.fulfill({ contentType: "text/html", body: NOTES }));
+  await context.route("https://www.googleapis.com/**", drive.answer);
+  const page = await context.newPage();
+  page.on("pageerror", (error) => console.log(name, error));
+  await page.goto(`/?as=${name}`);
+  await expect(button(page, "Start a call")).toBeVisible();
+  return page;
+}
+
+// Puts a recording here, as if you had made it. The video is only numbers.
+const record = (page, says, size = 1000) => page.evaluate(async ([says, size]) => {
+  const recordings = await import("/recordings.js");
+  const info = { room: "abc-defg-hij", names: ["Omar Das"], at: Date.now() - 600_000, seconds: 60, type: "video/webm", size: 0, lines: [{ at: 1, name: "Omar Das", text: says }] };
+  const one = recordings.newRecording(info);
+  for (let from = 0; from < size; from += 1_500_000) {
+    const piece = new Uint8Array(Math.min(1_500_000, size - from)).map((_, n) => (from + n) % 251);
+    info.size += piece.length;
+    await one.save(piece);
+  }
+  return one.id;
+}, [says, size]);
+const recorded = (page) => page.evaluate(async () => (await import("/recordings.js")).list());
+const isWhole = (page, id, size) => page.evaluate(async ([id, size]) => {
+  const { video } = await import("/recordings.js");
+  const data = new Uint8Array(await (await video({ id, type: "video/webm" })).arrayBuffer());
+  return data.length === size && data.every((byte, n) => byte === n % 251);
+}, [id, size]);
+const remember = (page, name) => page.evaluate(async (name) => {
+  const { changeRecent } = await import("/recordings.js");
+  await changeRecent((calls) => [{ id: "abc-defg-hij", names: [name], at: Date.now() - 600_000 }, ...calls]);
+}, name);
+
+async function openBackup(page) {
+  await button(page, "Your account").click();
+  await button(page, "Backup").click();
+  await page.waitForFunction(() => window.google);
+  await button(page, "Connect Google Drive").click();
+}
+async function make(page) {
+  await openBackup(page);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("The same password again").fill(PASSWORD);
+  await button(page, "Go on").click();
+  await expect(button(page, "I saved it")).toBeVisible({ timeout: 15_000 });
+  const code = await page.locator("#recovery").evaluate((p) => p.dataset.code);
+  await button(page, "I saved it").click();
+  await expect(page.getByText(/^Last backup:/)).toBeVisible();
+  return code;
+}
+async function unlock(page, secret) {
+  await openBackup(page);
+  await page.getByLabel("Password or recovery code").fill(secret);
+  await button(page, "Open the backup").click();
+}
+
+test("a backup comes back on another device, with the password or the code, and nobody else can read it", async ({ browser }) => {
+  const drive = new Drive();
+  const old = await device(browser, drive);
+  await old.evaluate(() => 0);
+  const id = await record(old, "The budget is nine thousand");
+  await remember(old, "Omar Das");
+  await old.reload();
+  const notes = old.context().newPage();
+  await (await notes).goto("http://localhost:5190/");
+  await (await notes).evaluate(() => { localStorage.notes = JSON.stringify([{ id: "n1", title: "Secret plan", text: "Secret plan", changed: 5 }]); });
+  const code = await make(old);
+  expect(code).toMatch(/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
+  expect(await old.evaluate(() => window.scope)).toBe("https://www.googleapis.com/auth/drive.appdata");
+
+  // Keys, history, the call and the note. Nothing of what is in them, and not what they are.
+  const files = [...drive.files.values()];
+  expect(files).toHaveLength(4);
+  const all = files.map(({ name, data }) => name + data.toString("latin1")).join();
+  for (const secret of ["budget", "Omar", "Secret", "abc-defg", id, "n1", code, code.replaceAll("-", ""), PASSWORD]) expect(all).not.toContain(secret);
+  // Our server and the account are not enough to open it: the key is not made from them.
+  expect(JSON.parse(files.find(({ name }) => name === "keys.json").data)).toEqual({ version: 1, id: expect.any(String), salt: expect.any(String), rounds: 600_000, password: expect.any(String), code: expect.any(String) });
+
+  for (const secret of [PASSWORD, code.toLowerCase().replaceAll("-", " ")]) {
+    const other = await device(browser, drive);
+    await unlock(other, "not the password");
+    await expect(other.getByRole("alert").filter({ visible: true })).toHaveText("This password or code is not right.");
+    await other.getByLabel("Password or recovery code").fill(secret);
+    await button(other, "Open the backup").click();
+    await expect(other.getByText("Back on this device: 1 recording and 1 note.")).toBeVisible({ timeout: 15_000 });
+    expect(await recorded(other)).toMatchObject([{ id, names: ["Omar Das"], noVideo: true, lines: [{ text: "The budget is nine thousand" }] }]);
+    await button(other, "Back").click();
+    await expect(other.locator("#calls strong").first()).toHaveText("Omar Das");
+    await other.locator("#calls").getByRole("button", { name: /Watch the recording/ }).first().click();
+    await expect(other.getByText(/^The video is not on this device/)).toBeVisible();
+    await other.context().close();
+  }
+  await old.context().close();
+});
+
+test("big videos go in parts, only when you want them, and come back whole", async ({ browser }) => {
+  const drive = new Drive();
+  const size = 9_300_000; // more than two parts
+  const old = await device(browser, drive, "Uma Roy");
+  const id = await record(old, "hello", size);
+  await old.reload();
+  await make(old);
+  expect(drive.uploads.size).toBe(0);
+  await button(old, "Save videos too").click();
+  await expect(button(old, "Save videos too")).toHaveAttribute("aria-pressed", "true");
+  await button(old, "Back up now").click();
+  await expect.poll(() => drive.asked.filter((one) => one.startsWith("PUT")).length, { timeout: 15_000 }).toBe(3);
+  await expect(old.getByText(/^Last backup:/)).toBeVisible();
+  // Nothing changed, so nothing goes again
+  drive.asked = [];
+  await button(old, "Back up now").click();
+  await expect.poll(() => drive.asked.length).toBeGreaterThan(1);
+  await expect(old.getByText(/^Last backup:/)).toBeVisible();
+  expect(drive.asked.filter((one) => !one.startsWith("GET"))).toEqual([]);
+
+  const other = await device(browser, drive, "Uma Roy");
+  await unlock(other, PASSWORD);
+  await expect(other.getByText(/^Bring back 1 video too\? 9 MB$/)).toBeVisible({ timeout: 15_000 });
+  await button(other, "Yes").click();
+  await expect(other.getByText("Back on this device: 1 video.")).toBeVisible({ timeout: 20_000 });
+  expect(await isWhole(other, id, size)).toBe(true);
+  expect((await recorded(other))[0].noVideo).toBeUndefined();
+  await Promise.all([old, other].map((page) => page.context().close()));
+});
+
+test("what you delete goes from the backup too, and an empty device deletes nothing", async ({ browser }) => {
+  const drive = new Drive();
+  const old = await device(browser, drive, "Vera Roy");
+  const [one, two] = [await record(old, "first"), await record(old, "second")];
+  await old.reload();
+  await make(old);
+  const count = drive.files.size;
+  await old.evaluate(async (id) => (await import("/recordings.js")).remove(id), one);
+  // The browser lost a recording by itself. That is no reason to delete it from the backup.
+  await old.evaluate((id) => new Promise((done) => {
+    indexedDB.open("alap").onsuccess = ({ target }) => {
+      const all = target.result.transaction("calls", "readwrite");
+      all.objectStore("calls").delete(id);
+      all.oncomplete = done;
+    };
+  }), two);
+  await button(old, "Back up now").click();
+  await expect.poll(() => drive.files.size).toBe(count - 1);
+  await expect(old.getByText(/^Last backup:/)).toBeVisible();
+  await button(old, "Bring back").click();
+  await expect(old.getByText("Back on this device: 1 recording.")).toBeVisible();
+  expect((await recorded(old)).map(({ id }) => id)).toEqual([two]);
+
+  await button(old, "Delete the backup").click();
+  await button(old, "Yes, delete it for good").click();
+  await expect.poll(() => drive.files.size).toBe(0);
+  await expect(button(old, "Connect Google Drive")).toBeVisible();
+  expect(await recorded(old)).toHaveLength(1);
+  await old.context().close();
+});
+
+test("a new password makes the old one and the old code useless", async ({ browser }) => {
+  const drive = new Drive();
+  const old = await device(browser, drive, "Wafa Roy");
+  const code = await make(old);
+  await button(old, "Change the password").click();
+  await old.getByLabel("Password", { exact: true }).fill("another long one");
+  await old.getByLabel("The same password again").fill("another long one");
+  await button(old, "Go on").click();
+  await expect(button(old, "I saved it")).toBeVisible({ timeout: 15_000 });
+  await button(old, "I saved it").click();
+  await expect(button(old, "Back up now")).toBeVisible();
+  const other = await device(browser, drive, "Wafa Roy");
+  await unlock(other, PASSWORD);
+  const problem = other.getByRole("alert").filter({ visible: true });
+  await expect(problem).toHaveText("This password or code is not right.");
+  await other.getByLabel("Password or recovery code").fill(code);
+  await button(other, "Open the backup").click();
+  await expect(problem).toHaveText("This password or code is not right.");
+  await other.getByLabel("Password or recovery code").fill("another long one");
+  await button(other, "Open the backup").click();
+  await expect(other.getByText(/on this device/).filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 });
+  await Promise.all([old, other].map((page) => page.context().close()));
+});
+
+test("a weak password, a no, and a full Drive are told in plain words", async ({ browser }) => {
+  const drive = new Drive();
+  const page = await device(browser, drive, "Xena Roy");
+  const problem = page.getByRole("alert").filter({ visible: true });
+  await page.evaluate(() => (window.saysNo = true));
+  await openBackup(page);
+  await expect(problem).toHaveText("Alap needs your yes to save the backup in your Google Drive.");
+  await page.evaluate(() => (window.saysNo = false));
+  await button(page, "Connect Google Drive").click();
+  await page.getByLabel("Password", { exact: true }).fill("short");
+  await button(page, "Go on").click();
+  await expect(problem).toHaveText("Please take 10 letters or more.");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("The same password again").fill(`${PASSWORD}.`);
+  await button(page, "Go on").click();
+  await expect(problem).toHaveText("The two passwords are not the same.");
+  await page.getByLabel("The same password again").fill(PASSWORD);
+  await button(page, "Go on").click();
+  await expect(button(page, "I saved it")).toBeVisible({ timeout: 15_000 });
+  await button(page, "I saved it").click();
+  await expect(page.getByText(/^Last backup:/)).toBeVisible();
+  drive.problem = [403, "storageQuotaExceeded"];
+  await button(page, "Back up now").click();
+  await expect(problem).toHaveText("Your Google Drive is full. Make some room, or leave out the videos.");
+  drive.problem = [503, "backendError"]; // for a moment, so it tries again
+  await button(page, "Back up now").click();
+  await expect(problem).toHaveCount(0);
+  await expect(page.getByText(/^Last backup:/)).toBeVisible();
+  await page.context().close();
+});

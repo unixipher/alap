@@ -76,6 +76,8 @@ struct App {
     relay: Option<Arc<Relay>>,
     lines: Mutex<HashMap<String, (String, mpsc::Sender<NewLine>)>>, // ticket -> its user, and where a new line goes
     clerk_key: Option<String>,
+    /// Our app at Google, for backups in Google Drive. It is no secret.
+    google_client: Option<String>,
     recording_secret: Option<String>,
     login: Option<Login>,
     ai: Ai,
@@ -104,7 +106,7 @@ async fn main() {
         format!("{bytes:?}")
     });
     let (media, relay) = start_media().await;
-    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, relay, lines: Default::default(), clerk_key, recording_secret, login, ai: Ai::new(), next_connection: AtomicU64::new(1) });
+    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, relay, lines: Default::default(), clerk_key, google_client: env::var("GOOGLE_CLIENT_ID").ok().filter(|id| !id.is_empty()), recording_secret, login, ai: Ai::new(), next_connection: AtomicU64::new(1) });
 
     let minute = app.clone();
     tokio::spawn(async move {
@@ -198,7 +200,7 @@ fn own_ip() -> Option<IpAddr> {
 }
 
 async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
-    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.can_sum_up(), "translations": app.ai.can_translate(), "schedule": app.recording_secret.is_some() }))
+    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.can_sum_up(), "translations": app.ai.can_translate(), "schedule": app.recording_secret.is_some(), "backup": app.google_client.as_ref().filter(|_| app.recording_secret.is_some()) }))
 }
 
 /// Recordings stay in the browser, locked with this key. We give it only to the account that made them, so nobody

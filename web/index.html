@@ -44,6 +44,9 @@
   <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></symbol>
   <symbol id="i-float" viewBox="0 0 24 24"><path d="M21 10V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5"/><rect x="12" y="13" width="10" height="7" rx="1.5"/></symbol>
   <symbol id="i-flip" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.5L20 15.5M20 20v-4.5h-4.5"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M4.4 15.2A6 6 0 1 1 15 8.6h1.6a4.4 4.4 0 0 1 2.9 7.7"/><path d="M12 20v-7.5M8.8 15.2 12 12l3.2 3.2"/></symbol>
+  <symbol id="i-cloud-down" viewBox="0 0 24 24"><path d="M4.4 15.2A6 6 0 1 1 15 8.6h1.6a4.4 4.4 0 0 1 2.9 7.7"/><path d="M12 12.5V20M8.8 17 12 20.2l3.2-3.2"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="4.5"/><path d="m11.3 12.2 8.2-8.2M16 7.5l2.6 2.6M19.5 4l1.5 1.5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20.5a2.3 2.3 0 0 0 4 0"/></symbol>
   <symbol id="i-captions" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 14.5h5M14 14.5h4M6 10.5h2M11 10.5h7"/></symbol>
@@ -104,6 +107,7 @@
     <span class="quiet" id="account-email"></span>
     <div class="choices">
       <label class="caption"><a class="circle" id="notes-link" target="_blank" rel="noopener" aria-label="My notes"><svg><use href="#i-notes"/></svg></a>My notes</label>
+      <label class="caption" id="to-backup-label" hidden><button class="circle" id="to-backup" aria-label="Backup"><svg><use href="#i-cloud"/></svg></button>Backup</label>
       <label class="caption"><button class="circle" id="theme" aria-label="Dark mode"><svg><use href="#i-moon"/></svg></button><span id="theme-name">Dark mode</span></label>
       <label class="caption"><button class="circle" id="logout" aria-label="Log out"><svg><use href="#i-out"/></svg></button>Log out</label>
     </div>
@@ -272,6 +276,73 @@
   </div>
   <div class="pill" id="plan-bar"><span id="plan-link"></span><button class="circle small" id="plan-copy" aria-label="Copy the link"><svg><use href="#i-copy"/></svg></button></div>
   <p class="quiet">Only you can start it, so be there on time.</p>
+  <p class="message" role="alert"></p>
+</main>
+
+<main class="page" id="backup" data-step="start">
+  <div class="row">
+    <button class="circle small" id="backup-back" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+    <h2>Backup</h2>
+  </div>
+
+  <section data-for="start">
+    <p class="lead" id="backup-text"></p>
+    <button class="circle huge main" id="connect-drive" aria-label="Connect Google Drive"><svg><use href="#i-cloud"/></svg></button>
+    <span class="caption">Connect Google Drive</span>
+    <p class="quiet">It is locked on this device first. Google and Alap cannot open it.</p>
+  </section>
+
+  <section data-for="new">
+    <p class="lead">Choose a password for your backup.</p>
+    <form id="backup-new" novalidate>
+      <input type="text" autocomplete="username" hidden>
+      <input class="field" type="password" id="new-password" aria-label="Password" placeholder="Password, 10 letters or more" autocomplete="new-password">
+      <div class="pill field-bar"><input type="password" id="same-password" aria-label="The same password again" placeholder="The same password again" autocomplete="new-password"><button class="circle small main" aria-label="Go on"><svg><use href="#i-arrow"/></svg></button></div>
+    </form>
+    <p class="quiet">Do not use one that you use elsewhere. We cannot bring it back for you.</p>
+  </section>
+
+  <section data-for="code">
+    <p class="lead">Save this recovery code. It opens your backup when you forget the password.</p>
+    <p id="recovery" translate="no"></p>
+    <div class="actions">
+      <div><button class="circle" id="copy-code" aria-label="Copy the code"><svg><use href="#i-copy"/></svg></button><span class="caption">Copy</span></div>
+      <div><button class="circle" id="save-code" aria-label="Save the code as a file"><svg><use href="#i-save"/></svg></button><span class="caption">Save as file</span></div>
+      <div><button class="circle main" id="code-saved" aria-label="I saved it"><svg><use href="#i-check"/></svg></button><span class="caption">I saved it</span></div>
+    </div>
+    <p class="quiet">You see it only now. Without the password and the code, nobody can open your backup.</p>
+  </section>
+
+  <section data-for="open">
+    <p class="lead">You have a backup. Enter its password or recovery code.</p>
+    <form id="backup-open" novalidate>
+      <div class="pill field-bar"><input type="password" id="backup-secret" aria-label="Password or recovery code" placeholder="Password or recovery code" autocomplete="current-password"><button class="circle small main" aria-label="Open the backup"><svg><use href="#i-arrow"/></svg></button></div>
+    </form>
+    <label class="link quiet" id="lost">I have neither <button class="circle tiny" id="lost-both" aria-label="I have neither"><svg><use href="#i-arrow"/></svg></button></label>
+  </section>
+
+  <section data-for="busy">
+    <p class="lead" id="backup-step" role="status"></p>
+    <progress id="backup-part" max="1" aria-label="How much is done"></progress>
+    <p class="quiet">You can use Alap meanwhile. Keep this tab open.</p>
+  </section>
+
+  <section data-for="ready">
+    <p class="lead" id="backup-last" role="status"></p>
+    <label class="option" id="with-videos"><span>Videos too<small class="quiet" id="videos-size"></small></span><button class="circle small" id="backup-videos" aria-label="Save videos too" aria-pressed="false"><svg><use href="#i-video"/></svg></button></label>
+    <div class="actions">
+      <div><button class="circle main" id="back-up" aria-label="Back up now"><svg><use href="#i-cloud"/></svg></button><span class="caption">Back up now</span></div>
+      <div><button class="circle" id="bring-back" aria-label="Bring back"><svg><use href="#i-cloud-down"/></svg></button><span class="caption">Bring back</span></div>
+      <div><button class="circle" id="new-key" aria-label="Change the password"><svg><use href="#i-key"/></svg></button><span class="caption">Password</span></div>
+      <div><button class="circle" id="delete-backup" aria-label="Delete the backup"><svg><use href="#i-delete"/></svg></button><span class="caption">Delete</span></div>
+    </div>
+    <p class="quiet">It has your calls, transcripts, summaries and notes. Google asks for your yes again after about an hour, so Alap saves by itself only until then.</p>
+  </section>
+
+  <div class="pill" id="backup-ask" hidden><span></span>
+    <button class="circle tiny" id="backup-no" aria-label="No"><svg><use href="#i-close"/></svg></button>
+    <button class="circle tiny stop" id="backup-yes" aria-label="Yes, delete it for good"><svg><use href="#i-check"/></svg></button>
+  </div>
   <p class="message" role="alert"></p>
 </main>
 

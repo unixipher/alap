@@ -2,7 +2,7 @@
 //
 // They are another app, Notes, which also has its own address. It opens here in a frame, and only when you want it.
 // We tell it which call this is and give it the key for your notes, so you need not log in there again. The notes
-// themselves never come to us: we hear only if they could not be saved.
+// themselves come to this page only for your backup, and never to our server.
 
 import * as chat from "./chat.js";
 import * as recordings from "./recordings.js";
@@ -67,6 +67,35 @@ addEventListener("message", async ({ source, origin, data }) => {
     isUnsaved = data.unsaved === true;
   } else if (data.type === "close") toggle(false);
 });
+
+// ---------- for the backup ----------
+
+// Asks Notes in a hidden frame. Returns null when it does not answer, or has no key.
+async function askNotes(message, wait = 15_000) {
+  const account = await recordings.notesAccount();
+  if (!account) return null;
+  const hidden = Object.assign(document.createElement("iframe"), { src: NOTES, hidden: true, title: "Notes" });
+  let hear;
+  const answer = await new Promise((done) => {
+    const late = setTimeout(done, wait, null);
+    hear = ({ source, origin, data }) => {
+      if (source !== hidden.contentWindow || origin !== NOTES) return;
+      if (data.type === "ready") hidden.contentWindow.postMessage({ ...message, account }, NOTES);
+      if (data.type !== "backup") return;
+      clearTimeout(late);
+      done(data.problem ? null : data);
+    };
+    addEventListener("message", hear);
+    document.body.append(hidden);
+  });
+  removeEventListener("message", hear);
+  hidden.remove();
+  return answer;
+}
+// { notes, gone }, where `gone` has the ids of what you deleted
+export const notesFor = () => askNotes({ type: "read all" });
+// How many were new or newer than here
+export const bringNotes = async (notes) => (await askNotes({ type: "bring back", notes }, 60_000))?.count ?? null;
 
 // ---------- the call ----------
 

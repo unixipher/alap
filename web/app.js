@@ -10,11 +10,13 @@ import * as chat from "./chat.js";
 import * as myNotes from "./my-notes.js";
 import { initials, paint } from "./paint.js";
 import * as account from "./login.js";
+import * as backup from "./backup.js";
+import * as drive from "./drive.js";
 import * as sound from "./sound.js";
 import * as watch from "./watch.js";
 import { Recorder, canRecord } from "./record.js";
 import * as recordings from "./recordings.js";
-import { available as can } from "./summary.js";
+import { available as can, setting } from "./summary.js";
 import { LANGUAGES, translate } from "./translate.js";
 import * as rooms from "./rooms.js";
 import * as schedule from "./schedule.js";
@@ -161,6 +163,7 @@ function goHome() {
   forgetLink();
   drawRecent();
   show("home");
+  saveQuietly();
 }
 
 can("schedule").then((yes) => ($("later").hidden = !yes));
@@ -331,6 +334,7 @@ async function unlockRecordings() {
     const unlocked = recordings.unlock();
     changeRecent(); // reads them
     mayRecord = (await unlocked) && canRecord && !isMobile;
+    await backup.load();
     await loadRecordings();
   } catch (error) {
     console.warn("Recordings:", error);
@@ -348,6 +352,7 @@ async function loadRecordings() {
 
 function lockRecordings() {
   myNotes.forget();
+  backup.forget();
   recordings.forget();
   recent = [];
   clearing = false;
@@ -365,6 +370,205 @@ function openRecording(recording, title, line) {
     drawRecent();
   });
 }
+
+// ---------- the backup in Google Drive ----------
+//
+// See backup.js. The step on the page is "start", "new", "code", "open", "busy" or "ready".
+
+const step = (name) => ($("backup").dataset.step = name);
+let changing = false; // they choose another password
+let sure = null; // what happens after a yes
+let isBusy = false; // not `busy`, as you can start a call while a backup goes on
+
+const ofCall = () => new Promise((done) => {
+  const look = () => (call ? setTimeout(look, 2000) : done()); // a call needs the internet more
+  look();
+});
+const sizeOf = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+const many = (count, name) => `${count} ${name}${count === 1 ? "" : "s"}`;
+
+function drawBackup() {
+  $("backup-text").textContent = backup.isOn()
+    ? "Connect Google Drive again to save what is new, or to bring something back."
+    : "Keep your calls, transcripts, summaries and notes in your own Google Drive, so a new phone or computer has them too.";
+  const last = backup.last();
+  $("backup-last").textContent = last ? `Last backup: ${dayOf(last)}` : "Nothing is saved yet.";
+  $("backup-videos").setAttribute("aria-pressed", backup.wantsVideos());
+  const size = recorded.reduce((sum, one) => sum + (one.noVideo ? 0 : one.size), 0);
+  $("videos-size").textContent = size ? `${sizeOf(size)} on this device` : "There are none on this device";
+}
+function showStep(name) {
+  askSure(null);
+  drawBackup();
+  step(name);
+  $("backup").querySelector(`[data-for="${name}"] input:not([hidden])`)?.focus();
+}
+const showProgress = (text, part) => {
+  if ($("backup").dataset.step !== "busy") step("busy");
+  if ($("backup-step").textContent !== text) $("backup-step").textContent = text;
+  $("backup-part").value = part;
+};
+function askSure(text, action, deletes = true) {
+  sure = text && action;
+  icon($("backup-yes"), "check", deletes ? "Yes, delete it for good" : "Yes");
+  $("backup-yes").classList.toggle("stop", deletes);
+  $("backup-yes").classList.toggle("main", !deletes);
+  $("backup-ask").hidden = !text;
+  $("backup-ask").querySelector("span").textContent = text ?? "";
+  if (text) $("backup-no").focus();
+}
+
+// Whatever happens, the page ends where the next press makes sense.
+async function withDrive(work) {
+  if (isBusy) return;
+  isBusy = true;
+  say("");
+  const mine = me;
+  try {
+    await drive.connect(driveClient, me.email); // at once, or the browser blocks the window
+    await work();
+  } catch (error) {
+    if (me !== mine) return;
+    const now = $("backup").dataset.step;
+    if (!drive.isConnected() || (now === "busy" && !backup.isOn())) showStep("start");
+    else if (now === "busy") showStep("ready");
+    explain(error);
+  } finally {
+    isBusy = false;
+  }
+}
+
+let driveClient = null;
+setting("backup").then((client) => {
+  driveClient = client;
+  $("to-backup-label").hidden = !client;
+});
+
+$("to-backup").onclick = () => {
+  say("");
+  changing = false;
+  show("backup");
+  drive.prepare().catch(explain);
+  showStep(backup.isWorking() ? "busy" : drive.isConnected() && backup.isOn() ? "ready" : "start");
+};
+$("backup-back").onclick = () => {
+  if (changing) {
+    changing = false;
+    return showStep("ready");
+  }
+  $("recovery").replaceChildren();
+  for (const id of ["new-password", "same-password", "backup-secret"]) $(id).value = "";
+  say("");
+  goHome();
+};
+
+$("connect-drive").onclick = () => withDrive(async () => {
+  const found = await backup.look();
+  if (found === "new") showStep("new");
+  else if (found === "locked") showStep("open");
+  else await saveBackup();
+});
+
+async function saveBackup() {
+  showProgress("Saving your calls...", 0);
+  const { notesMissing } = await backup.backUp(showProgress, ofCall);
+  showStep("ready");
+  if (notesMissing) say("Your notes could not be read, so they are not in this backup. Please try again later.");
+}
+
+function showCode(code) {
+  $("recovery").replaceChildren(...backup.inGroups(code).split("-").flatMap((part, n) => [n ? "- " : "", Object.assign(document.createElement("span"), { textContent: part })]).filter(Boolean));
+  $("recovery").dataset.code = backup.inGroups(code);
+  showStep("code");
+}
+$("backup-new").onsubmit = (event) => {
+  event.preventDefault();
+  const password = $("new-password").value;
+  if (password.length < backup.SHORTEST) return say(`Please take ${backup.SHORTEST} letters or more.`);
+  if (password !== $("same-password").value) return say("The two passwords are not the same.");
+  return withDrive(async () => {
+    showProgress("Making your key...", 0);
+    const code = await (changing ? backup.changePassword(password) : backup.create(password));
+    for (const id of ["new-password", "same-password"]) $(id).value = "";
+    showCode(code);
+  });
+};
+$("copy-code").onclick = async () => {
+  await navigator.clipboard.writeText($("recovery").dataset.code).catch(explain);
+  icon($("copy-code"), "check", "Copied");
+  setTimeout(() => icon($("copy-code"), "copy", "Copy the code"), 2000);
+};
+$("save-code").onclick = () => {
+  const text = `The recovery code of your Alap backup (${me.email})\n\n${$("recovery").dataset.code}\n\nWhoever has this code and your Google Drive can open the backup. Keep it in a safe place.\n`;
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  Object.assign(document.createElement("a"), { href: url, download: "alap-recovery-code.txt" }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+};
+$("code-saved").onclick = () => withDrive(async () => {
+  $("recovery").replaceChildren();
+  delete $("recovery").dataset.code;
+  if (changing) {
+    changing = false;
+    return showStep("ready");
+  }
+  await saveBackup();
+});
+
+async function bringBack(withVideos) {
+  showProgress("Bringing back your calls and notes...", 0);
+  const found = await backup.restore(showProgress, ofCall, withVideos);
+  changeRecent();
+  await loadRecordings();
+  showStep("ready");
+  const parts = [found.calls && many(found.calls, "recording"), found.notes && many(found.notes, "note"), found.videos && many(found.videos, "video")].filter(Boolean);
+  $("backup-last").textContent = parts.length ? `Back on this device: ${list(parts)}.` : "Everything is on this device already.";
+  if (found.broken) say(`${many(found.broken, "file")} of the backup could not be opened.`);
+  else if (found.notesMissing) say("Your notes did not come back, as the Notes app did not answer. Please try again later.");
+  if (found.left) askSure(`Bring back ${many(found.left, "video")} too? ${sizeOf(found.size)}`, () => bringBack(true), false);
+}
+$("backup-open").onsubmit = (event) => {
+  event.preventDefault();
+  const secret = $("backup-secret").value;
+  if (!secret) return;
+  return withDrive(async () => {
+    showProgress("Opening your backup...", 0);
+    try {
+      await backup.unlock(secret);
+    } catch (error) {
+      showStep("open");
+      throw error;
+    }
+    $("backup-secret").value = "";
+    await bringBack(false);
+  });
+};
+$("back-up").onclick = () => withDrive(saveBackup);
+$("bring-back").onclick = () => withDrive(() => bringBack(false));
+$("backup-videos").onclick = async () => {
+  await backup.setVideos(!backup.wantsVideos());
+  drawBackup();
+};
+$("new-key").onclick = () => { changing = true; say(""); showStep("new"); };
+const deleteAll = async () => {
+  showProgress("Deleting the backup...", 0);
+  await backup.removeAll();
+  showStep("start");
+};
+$("delete-backup").onclick = () => askSure("Delete the backup for good? What is on this device stays.", deleteAll);
+$("lost-both").onclick = () => askSure("Then nobody can open it. Delete it, and start a new one?", deleteAll);
+$("backup-no").onclick = () => askSure(null);
+$("backup-yes").onclick = () => {
+  const action = sure;
+  askSure(null);
+  return withDrive(action);
+};
+
+// While Google still lets us, what is new goes into the backup by itself.
+async function saveQuietly() {
+  if (!backup.isOn() || !backup.last() || !drive.isConnected() || backup.isWorking() || call) return;
+  await backup.backUp(() => {}, ofCall).catch((error) => console.warn("Backup:", error));
+}
+addEventListener("beforeunload", (event) => backup.isWorking() && event.preventDefault());
 
 // "Asha", "Asha and Ravi", "Asha, Ravi and Mina"
 const list = (names) => names.join(", ").replace(/, ([^,]*)$/, " and $1");

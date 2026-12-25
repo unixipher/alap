@@ -18,6 +18,7 @@ The first time, it also loads the files for live captions with `./get-captions.s
 |---|---|
 | `CLERK_PUBLISHABLE_KEY` | From Clerk Dashboard > API keys. `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` works too. The secret key is not needed. |
 | `RECORDING_SECRET` | At least 32 random letters, for the keys of recordings, and to know who made a link. `./start.sh` makes one. Keep a copy: when it changes, nobody can open old recordings any more, and old links stop working. Without it, nobody can record, and links work until the server starts again. |
+| `GOOGLE_CLIENT_ID` | For the backup in Google Drive. Without it, there is no button for it. In Google Cloud, turn on the Google Drive API, add the scope `https://www.googleapis.com/auth/drive.appdata` under Data Access, and make an OAuth client of the type "Web application" with the address of your site as a JavaScript origin. The ID is no secret, and the client secret is not needed. |
 | `GEMINI_API_KEY` | From Google Cloud, for the Vertex AI API. For translated captions. Without it, there is no button for them. Google takes money for each use, so set a budget there, and let the key work only for this API and from the address of your server. |
 | `GEMINI_MODEL` | Another Gemini model. Normally `gemini-3.1-flash-lite`. |
 | `NVDIA_API_KEY` | From https://build.nvidia.com, for AI summaries of recorded calls. Without it, there is no button for them. A free trial key is only for testing: NVIDIA does not allow it on a site that people really use, or with private data. |
@@ -57,7 +58,8 @@ It must pass on WebSockets and keep the `Host` header.
 - Dark mode follows your device until you choose in your account at the top right, or in the smiley menu during a call.
 - You can schedule a call. Alap makes the link and opens a new event in Google Calendar or Outlook with everything filled in, or saves a file for Apple Calendar and all others. You invite people there. The server saves nothing about it, and Alap cannot see your calendar. Only you can start the call, so the others wait until you open the link.
 - A link belongs to the person who made it, and works as often as they want. Nobody else can start a call with it. After everyone has left, the people who were inside can still come back for two minutes. We do not save who made which link: half of its letters are calculated from the account and `RECORDING_SECRET`.
-- The last 20 calls are saved only in the browser, locked with the same key as recordings. So they stay after you log out, and only your account can read them. You can delete the list when you open the search of your calls. Without `RECORDING_SECRET`, they are not locked, and logging out deletes them.
+- People can back up their calls, transcripts, summaries and notes to a hidden folder in their own Google Drive, and videos if they want. The browser locks everything first with a random key. The Drive has two locked copies of that key: one opens with their password, and one with their recovery code. The server never sees any of them, and `RECORDING_SECRET` cannot open a backup. So a backup also opens when that secret or the address of the site changes, but nobody can help someone who lost both the password and the code. Google gives access for about an hour, so a backup by itself happens only in that time.
+- The last 20 calls are saved in the browser, locked with the same key as recordings. So they stay after you log out, and only your account can read them. You can delete the list when you open the search of your calls. Without `RECORDING_SECRET`, they are not locked, and logging out deletes them.
 - `web/privacy.html` and `web/terms.html` are the privacy policy and the terms of alap.sixsevenlabs.in. If you run Alap yourself, write your own. When you change what Alap saves or sends, change them too.
 - One person can try at most 30 links in a minute, so guessing a code takes very long.
 
@@ -66,6 +68,8 @@ It must pass on WebSockets and keep the `Host` header.
 `cargo test --manifest-path server/Cargo.toml` tests the server.
 `tests/call.spec.js` tests real calls between browser pages with Playwright. It needs the server on port 5174,
 built with `--features test-login`. Never use that feature on a real server, because it accepts any login.
+`tests/backup.spec.js` tests the backup with a pretend Google Drive. It needs `GOOGLE_CLIENT_ID=test`.
+
 `tests/network.spec.js` tests calls on bad internet, with a slow line that loses packets (`tests/bad-network.js`). It also needs `MEDIA_PORT=5181`.
 
 ## License
