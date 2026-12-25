@@ -374,7 +374,7 @@ function entered(id) {
 
 function wait(text) {
   setState("waiting");
-  $("status").textContent = text;
+  setStatus(text);
   showLink(true);
 }
 
@@ -465,7 +465,13 @@ function setState(state) {
   clearInterval(clock);
   since = 0;
   if (state === "waiting") setPerson(me.name, "Your camera", me.photo, true);
-  if (state === "asking") $("status").textContent = "Asking to join...";
+  if (state === "asking") setStatus("Asking to join...");
+}
+
+// A phone has no room for what is normal, so it shows only the name then.
+function setStatus(text) {
+  $("status").textContent = text;
+  $("status").classList.toggle("normal", /on the call$/i.test(text));
 }
 
 // The bar at the bottom shows who is on the big picture.
@@ -473,7 +479,7 @@ function setPerson(name, status, photo, isMe = false) {
   $("bar-photo").closest(".bar").classList.toggle("me", isMe);
   if ($("name").textContent !== name) paint($("bar-photo"), name, photo);
   $("name").textContent = name;
-  $("status").textContent = status;
+  setStatus(status);
 }
 
 function drawTime() {
@@ -634,7 +640,7 @@ async function openCall(name) {
     },
     connected() {
       worked = true;
-      if (since) $("status").textContent = "On the call";
+      if (since) setStatus("On the call");
     },
     lost() {
       if (!worked && ++lost > 3) {
@@ -642,7 +648,7 @@ async function openCall(name) {
         goHome();
         return say("Could not connect. This network may block video calls.");
       }
-      $("status").textContent = "Reconnecting...";
+      setStatus("Reconnecting...");
       stayAwake();
       room?.restart();
     },

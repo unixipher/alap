@@ -295,8 +295,6 @@ header {
 [data-state="talking"] #time { display: flex; }
 
 .bar { position: relative; z-index: 2; place-self: end center; gap: 0.55rem; width: min(54rem, 100% - 2.5rem); margin: 1.25rem; padding: 0.55rem; }
-.face { display: contents; }
-#is-you { display: none; }
 .bar .avatar { width: 3.75rem; height: 3.75rem; font-size: 1.35rem; }
 .bar .circle { --size: 3.75rem; }
 [data-view="one"] .bar, [data-view="strip"] .bar { box-shadow: 0 4px 24px rgba(31, 38, 41, 0.14); }
@@ -473,7 +471,9 @@ header {
 
 @media (max-width: 40rem) {
   #call { --row: 6rem; }
-  .bar { width: calc(100% - 1.2rem); margin: 0.6rem; gap: 0.4rem; }
+  /* As wide as its buttons, so the first and the last one follow its round ends. */
+  .bar { width: max-content; max-width: calc(100% - 1.2rem); margin: 0.6rem; gap: 0.55rem; }
+  #menu { right: 50%; translate: 50%; width: min(21rem, 100vw - 2.4rem); max-width: none; }
   #calls .link { font-size: 0; gap: 0; }
   .bar .avatar { display: none; }
   .bar #open-board { display: none; }
@@ -484,15 +484,13 @@ header {
   .bar:has(#share:not([hidden])) { gap: 0.3rem; }
   .bar:has(#share:not([hidden])) .circle { --size: 2.7rem; }
   .bar .who { padding-right: 0; }
-  /* While you are alone, a phone shows your photo with "You", and what happens is above the buttons. */
-  .bar.me { justify-content: space-between; }
-  .bar.me .face { display: grid; justify-items: center; min-width: 2.4rem; line-height: 1.15; }
-  .bar.me .circle { --size: 2.8rem; }
-  .bar.me:has(#share:not([hidden])) .circle { --size: 2.5rem; }
-  .bar.me .avatar { display: grid; width: 2.2rem; height: 2.2rem; font-size: 0.85rem; }
-  .bar.me #is-you { display: block; font-size: 0.8rem; font-weight: 500; }
+  /* No name fits beside the buttons, so it is above them, and a problem too. In a group, the names are on the pictures. */
+  .bar .who { position: absolute; left: 50%; bottom: calc(100% + 0.6rem); translate: -50%; width: max-content; max-width: calc(100vw - 2.4rem); padding: 0.35rem 1rem; border-radius: 99rem; background: var(--panel); text-align: center; }
+  .bar:not(.me) #status.normal, [data-view="grid"] .bar #name, .drawing .bar #name { display: none; }
+  :is([data-view="grid"], .drawing) .bar:not(.me) .who:has(.normal) { display: none; }
+  #call:not(.drawing) #subtitles { margin-bottom: 7.6rem; }
+  /* While you are alone, it says only what happens. */
   .bar.me #name { display: none; }
-  .bar.me .who { position: absolute; left: 50%; bottom: calc(100% + 0.6rem); translate: -50%; max-width: 100%; padding: 0.35rem 1rem; border-radius: 99rem; background: var(--panel); }
   .bar strong { font-size: 1.05rem; }
   .top, #corner { margin: 0.8rem; }
   .top .pill, .top > .circle { --size: 2.6rem; min-height: 2.6rem; }
@@ -504,9 +502,7 @@ header {
 @media (max-width: 22rem) {
   .bar { gap: 0.25rem; }
   .bar .circle { --size: 2.7rem; }
-  .bar.me .circle { --size: 2.4rem; }
-  .bar.me:has(#share:not([hidden])) { gap: 0.2rem; }
-  .bar.me:has(#share:not([hidden])) .circle { --size: 2.1rem; }
+  .bar:has(#share:not([hidden])) .circle { --size: 2.3rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

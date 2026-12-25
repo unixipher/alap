@@ -1215,19 +1215,22 @@ test("logging out closes an open recording, and the server gives a key only to s
   expect(other.status()).toBe(403);
 });
 
-test("a phone shows your photo with You, not your name, and the first page tells about encryption", async ({ browser }) => {
+test("a phone has only buttons in the bar, and the first page tells about encryption", async ({ browser }) => {
   const context = await browser.newContext({ baseURL: "http://localhost:5174", permissions: ["camera", "microphone"], viewport: { width: 375, height: 700 } });
   await context.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
   const page = await open(context, "Nora Sen");
   await expect(page.locator("#home").getByText("Calls are end-to-end encrypted")).toBeVisible();
   await button(page, "Start a call").click();
   await expect(page.getByText("Waiting for someone to join")).toBeVisible();
-  await expect(page.locator("#bar-photo")).toBeVisible();
-  await expect(page.locator("#is-you")).toBeVisible();
+  await expect(page.locator("#bar-photo")).toBeHidden();
   await expect(page.locator(".bar").getByText("Nora Sen")).toBeHidden();
   for (const width of [430, 375, 360, 320]) {
     await page.setViewportSize({ width, height: 640 });
-    expect(await page.locator(".bar").evaluate((bar) => bar.querySelector("#end").getBoundingClientRect().right <= bar.getBoundingClientRect().right)).toBe(true);
+    // The same space on the right of the last button as above it
+    expect(await page.locator(".bar").evaluate((bar) => {
+      const [all, end] = [bar, bar.querySelector("#end")].map((e) => e.getBoundingClientRect());
+      return Math.abs(all.right - end.right - (end.top - all.top));
+    })).toBeLessThan(1);
   }
   await context.close();
   const guest = await browser.newPage({ baseURL: "http://localhost:5174" });
@@ -1381,4 +1384,35 @@ test("what you draw while your line is broken reaches the others later", async (
   await pull(asha, [450, 200], [600, 300], 4);
   await expect.poll(() => lines.length).toBeGreaterThan(before);
   for (const page of [asha, ravi]) await expect.poll(() => kinds(page)).toBe("pen,pen");
+});
+
+test("a phone shows the whole name above the buttons", async ({ context }) => {
+  const [asha, link] = await start(context, "Mrinmoy Halder");
+  const ravi = await context.newPage();
+  await ravi.setViewportSize({ width: 390, height: 780 });
+  await ravi.goto(`${link}?as=Ravi Das`);
+  await button(ravi, "Join the call").click();
+  await button(asha, "Allow Ravi Das").click();
+  await videoMoves(main(ravi));
+  await expect(ravi.locator("#status")).toBeHidden();
+  for (const width of [390, 360]) {
+    await ravi.setViewportSize({ width, height: 780 });
+    const name = ravi.locator("#name");
+    await expect(name).toHaveText("Mrinmoy Halder");
+    expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+  }
+  const [name, bar] = await Promise.all([ravi.locator("#name").boundingBox(), ravi.locator(".bar").boundingBox()]);
+  expect(name.y + name.height).toBeLessThanOrEqual(bar.y);
+  // The space around the last button is the same on each side, so it follows the round end of the bar.
+  const end = await button(ravi, "End call").boundingBox();
+  const right = bar.x + bar.width - end.x - end.width;
+  expect(Math.abs(right - (end.y - bar.y))).toBeLessThan(1);
+  expect(Math.abs(bar.x + bar.width / 2 - 180)).toBeLessThan(1);
+  // In a group, each picture has its name.
+  const mina = await open(context, "Mina Roy", link);
+  await button(mina, "Join the call").click();
+  await button(asha, "Allow Mina Roy").click();
+  await expect(ravi.locator("#call")).toHaveAttribute("data-view", "grid");
+  await expect(ravi.locator(".bar .who")).toBeHidden();
+  await expect(ravi.locator(".person:visible .pill", { hasText: "Mrinmoy Halder" })).toBeVisible();
 });
