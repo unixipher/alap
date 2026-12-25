@@ -30,9 +30,9 @@ export function hideNames(lines, others = []) {
 }
 
 let known;
-// Without a key for the AI service, the server cannot do this.
-export const available = () => (known ??= fetch("/settings.json").then((reply) => reply.json()).then(({ summaries }) => Boolean(summaries))
-  .catch(() => { known = null; return false; }));
+// "summaries" and "translations" each have their own AI service. Without a key for it, the server cannot do that one.
+export const available = (what = "summaries") => (known ??= fetch("/settings.json").then((reply) => reply.json())
+  .catch(() => { known = null; return {}; })).then((settings) => Boolean(settings[what]));
 
 const PROBLEMS = { 413: "This call is too long for a summary.", 429: "You made many summaries. Please try again in an hour." };
 

@@ -55,7 +55,7 @@ struct App {
     clerk_key: Option<String>,
     recording_secret: Option<String>,
     login: Option<Login>,
-    ai: Option<Ai>,
+    ai: Ai,
     next_connection: AtomicU64,
 }
 
@@ -142,7 +142,7 @@ fn own_ip() -> Option<IpAddr> {
 }
 
 async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
-    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.is_some() }))
+    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.can_sum_up(), "translations": app.ai.can_translate() }))
 }
 
 /// Recordings stay in the browser, locked with this key. We give it only to the account that made them, so nobody
@@ -165,16 +165,14 @@ async fn who_asks(app: &App, headers: &HeaderMap) -> Result<String, StatusCode> 
 
 /// Someone pressed the button to sum up a recorded call. The body is its transcript.
 async fn summary(State(app): State<Arc<App>>, headers: HeaderMap, transcript: String) -> Result<Json<Summary>, StatusCode> {
-    let ai = app.ai.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
     let user = who_asks(&app, &headers).await?;
-    ai.sum_up(&user, &transcript).await.map(Json)
+    app.ai.sum_up(&user, &transcript).await.map(Json)
 }
 
 /// Someone wants live captions in another language. This is one of them.
 async fn translate(State(app): State<Arc<App>>, headers: HeaderMap, Json(caption): Json<Caption>) -> Result<String, StatusCode> {
-    let ai = app.ai.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
     let user = who_asks(&app, &headers).await?;
-    ai.translate(&user, &caption).await
+    app.ai.translate(&user, &caption).await
 }
 
 /// Always the same key for the same account. It changes when the secret changes, and then old recordings stay locked.

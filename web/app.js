@@ -1085,7 +1085,7 @@ $("translate").onclick = () => {
   $("languages").focus({ preventScroll: true });
   $("translate-box").scrollIntoView({ block: "nearest" });
 };
-if (canCaption) hasAi().then((yes) => ($("translate-option").hidden = !yes));
+if (canCaption) hasAi("translations").then((yes) => ($("translate-option").hidden = !yes));
 
 $("captions").onclick = () => {
   captionsForRecording = false; // now it is your own choice

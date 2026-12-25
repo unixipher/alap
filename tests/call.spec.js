@@ -1590,7 +1590,7 @@ test("a tablet draws, and with a pen your hand does not", async ({ context, brow
   await tablet.close();
 });
 
-// The server for tests must run with SUMMARY_URL=http://127.0.0.1:5191 and any NVDIA_API_KEY, so nothing goes to NVIDIA.
+// The server for tests must run with SUMMARY_URL=http://127.0.0.1:5191 and any NVDIA_API_KEY and GEMINI_API_KEY, so nothing goes to NVIDIA.
 test("AI sums up a recorded call without the names, and only its own account can read it", async ({ context }) => {
   const heard = [];
   let answer = null;
@@ -1810,7 +1810,7 @@ test("captions in another language send only what the others say, and everyone s
 
   await button(asha, "Reactions and more").click();
   await button(asha, "Translate captions").click();
-  await expect(asha.getByText(/An AI by NVIDIA reads what the others say/)).toBeVisible();
+  await expect(asha.getByText(/An AI by Google reads what the others say/)).toBeVisible();
   await expect(asha.getByRole("option", { name: "Off" })).toHaveAttribute("aria-selected", "true");
   expect(sent).toEqual([]);
   await expect(lila.locator("#translating")).toBeHidden();
