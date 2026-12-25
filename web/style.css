@@ -399,6 +399,7 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 /* Reactions and more */
 #menu { max-height: calc(100dvh - 8.5rem); overflow-y: auto; position: absolute; right: 0; bottom: calc(100% + 0.6rem); width: 21rem; max-width: 100%; padding: 0.8rem; border-radius: 1.75rem; background: var(--panel); box-shadow: 0 12px 50px rgba(31, 38, 41, 0.22); }
 [data-view="strip"] #menu { max-height: calc(100dvh - var(--row) - 10.5rem); } /* the buttons are above the row of people */
+:is(#menu, #rooms, #to-list) { scrollbar-width: none; } /* a scrollbar cuts off the round corners. They still scroll. */
 #menu .circle { --size: 2.85rem; }
 #reactions { display: flex; justify-content: space-between; margin-bottom: 0.5rem; }
 #reactions .circle { font-size: 1.4rem; }
