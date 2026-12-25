@@ -85,6 +85,9 @@ pub struct Sending {
     /// They record the call. Everyone must see that.
     #[serde(default)]
     pub recording: bool,
+    /// An AI service reads what the others say, to translate it. Everyone must see that too.
+    #[serde(default)]
+    pub translating: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -536,7 +539,7 @@ mod tests {
         }
 
         fn enter(&mut self, rooms: &mut Rooms, how: How) -> Tell {
-            let state = Sending { muted: false, picture: Picture::Camera, turning: false, playing: false, recording: false };
+            let state = Sending { muted: false, picture: Picture::Camera, turning: false, playing: false, recording: false, translating: false };
             let entry = Entry { person: self.0.clone(), offer: "offer".into(), state, key: "key".into() };
             let entered = rooms.enter(entry, link(), how).unwrap();
             assert!(entered.is_none_or(|(code, _)| how == How::New || code == link()));
@@ -646,7 +649,7 @@ mod tests {
     fn only_the_maker_of_a_link_can_start_it_again() {
         let mut rooms = Rooms::new("secret".into());
         let (mut asha, mut ravi) = (Page::new(1, "asha"), Page::new(2, "ravi"));
-        let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false };
+        let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false, translating: false };
         let entry = |page: &Page| Entry { person: page.0.clone(), offer: "offer".into(), state, key: "key".into() };
         let (code, _) = rooms.enter(entry(&asha), String::new(), How::New).unwrap().unwrap();
         assert!(is_code(&code) && asha.heard().contains(&Tell::Entered { room: code.clone() }));
@@ -700,7 +703,7 @@ mod tests {
 
         // After a broken line he is back in the same room, also when the old line is still there.
         let again = |rooms: &mut Rooms, connection, user: &str| {
-            let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false };
+            let state = Sending { muted: false, picture: Picture::Off, turning: false, playing: false, recording: false, translating: false };
             let entry = Entry { person: Page::new(connection, user).0, offer: "offer".into(), state, key: "key".into() };
             rooms.enter(entry, link(), How::Back).unwrap().unwrap().0
         };

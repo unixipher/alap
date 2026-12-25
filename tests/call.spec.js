@@ -1790,3 +1790,57 @@ test("the first page ends with links to the privacy policy and the terms", async
   await expect(button(page, "Start a call")).toBeVisible();
   await expect(footer).toBeHidden();
 });
+
+test("captions in another language send only what the others say, and everyone sees who translates", async ({ context }) => {
+  test.skip(process.platform !== "darwin", "The voice comes from macOS");
+  test.setTimeout(90_000);
+  const sent = [];
+  let works = true;
+  await context.route("**/translate", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await (works ? route.fulfill({ body: "<b>\u0928\u092e\u0938\u094d\u0924\u0947</b>" }) : route.fulfill({ status: 502 }));
+  });
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  await speak(lila, "Can you share your screen please? I want to see the budget numbers.");
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await videoMoves(main(asha));
+
+  await button(asha, "Reactions and more").click();
+  await button(asha, "Translate captions").click();
+  await expect(asha.getByText(/An AI by NVIDIA reads what the others say/)).toBeVisible();
+  await expect(asha.getByRole("option", { name: "Off" })).toHaveAttribute("aria-selected", "true");
+  expect(sent).toEqual([]);
+  await expect(lila.locator("#translating")).toBeHidden();
+  // With the keyboard: down to the last row, and one back
+  for (const key of ["End", "ArrowUp", "ArrowLeft", "Enter"]) await asha.keyboard.press(key);
+  await expect(asha.getByRole("option", { name: "French" })).toHaveAttribute("aria-selected", "true");
+  await asha.getByRole("option", { name: "Hindi" }).click();
+  await expect(asha.getByRole("option", { name: "Hindi" })).toHaveAttribute("aria-selected", "true");
+  await expect(button(asha, "Captions in English")).toHaveAttribute("aria-pressed", "true"); // it needs them
+  await expect(lila.getByText("Nora Sen translates with AI")).toBeVisible();
+  await expect(asha.getByText("You translate with AI")).toBeVisible();
+
+  const line = asha.locator("#subtitles p", { hasText: "Lila Sen" });
+  await expect(line.locator(".translated")).toContainText("<b>\u0928\u092e\u0938\u094d\u0924\u0947</b>", { timeout: 40_000 }); // only text
+  await expect(line).toContainText(/screen|budget/i);
+  expect(sent.every(({ to }) => to === "hi")).toBe(true);
+  expect(sent.map(({ text }) => text).join(" ")).toMatch(/screen|budget/i);
+  expect(JSON.stringify(sent)).not.toMatch(/Lila|Nora/);
+
+  // When the service is broken, the captions go on
+  works = false;
+  await expect(asha.getByText("Translation does not work now. The captions go on in English.")).toBeVisible({ timeout: 30_000 });
+
+  await asha.getByRole("option", { name: "Off" }).click();
+  await expect(lila.locator("#translating")).toBeHidden();
+  const count = sent.length;
+  await expect(line).toContainText(/budget/i, { timeout: 30_000 });
+  await asha.waitForTimeout(3000);
+  expect(sent.length).toBe(count);
+  // Another website cannot use it
+  const reply = await fetch("http://localhost:5174/translate", { method: "POST", headers: { origin: "https://example.com", "content-type": "application/json" }, body: '{"to":"hi","text":"Hello"}' });
+  expect(reply.status).toBe(403);
+});

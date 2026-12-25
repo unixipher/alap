@@ -414,6 +414,13 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 #levels [data-level="high"] i { filter: blur(5px); }
 #levels.busy [aria-pressed="true"] { animation: wait 0.9s ease-in-out infinite alternate; }
 @keyframes wait { to { opacity: 0.35; } }
+#translate-box { padding: 0.2rem 0.5rem 0.6rem; }
+#translate-box p { margin-top: 0.5rem; font-size: 0.8rem; line-height: 1.35; }
+#languages { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; margin: 0; padding: 0; outline: 0; list-style: none; }
+#languages li { padding: 0.35rem 0.9rem; border-radius: 99rem; background: var(--soft); cursor: pointer; }
+#languages [aria-selected="true"] { background: var(--tint); color: var(--orange-text); font-weight: 500; }
+#languages:focus-visible .active { box-shadow: 0 0 0 2px var(--orange); }
+#translating svg { flex: none; width: 1.3rem; height: 1.3rem; fill: none; stroke: var(--orange-text); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #code-option { cursor: auto; margin-top: 0.5rem; padding: 0; }
 #code-option > div { flex: 1; min-width: 0; padding: 0.8rem; border-radius: 1.25rem; background: var(--tint); }
 #code-option p { margin: 0.3rem 0 0; font-size: 0.85rem; line-height: 1.4; }
@@ -534,6 +541,10 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 #subtitles strong { flex: none; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: #ff9a61; }
 /* Only the last two lines of what someone says, so the newest words are always there */
 #subtitles p > span { display: flex; flex-direction: column-reverse; min-width: 0; max-height: 2.8em; overflow: hidden; }
+/* With a translation, the English is a small line above it. */
+#subtitles .two { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 0.6rem; align-items: center; padding-block: 0.6rem; }
+#subtitles .two > :nth-child(2) { max-height: 1.4em; font-size: 0.8em; opacity: 0.8; }
+#subtitles .translated { grid-column: 1 / -1; }
 [data-view="grid"] #subtitles { grid-row: 1 / calc(var(--rows) + 1); margin-bottom: 2.8rem; }
 
 /* The chat, at the right of the call. On a small page it covers the call. */
@@ -582,7 +593,7 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 
 .top > .pill, .bar { transition: opacity 0.3s; }
 [data-state="talking"].still { cursor: none; }
-[data-state="talking"].still .top:not(:focus-within) > :not(#recording), /* who records is always there */
+[data-state="talking"].still .top:not(:focus-within) > :not(#recording, #translating), /* who records or translates is always there */
 [data-state="talking"].still:not([data-view="grid"]) .bar:not(:focus-within) { opacity: 0; }
 
 @media (max-width: 40rem) {
@@ -631,12 +642,12 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 .small-window { background: var(--canvas); }
 .small-window #call { gap: 0.3rem; padding: 0.3rem; --row: 26vh; }
 .small-window .person { border-radius: 1rem !important; }
-.small-window .top > :not(#recording), .small-window #link-bar, .small-window .who, .small-window .bar .avatar,
+.small-window .top > :not(#recording, #translating), .small-window #link-bar, .small-window .who, .small-window .bar .avatar,
 .small-window :is(#rooms, #share, #open-board, #open-chat, #more, #menu, #flip, #draw, #board-tools) { display: none; }
 .small-window .bar { width: auto; margin: 0.6rem; padding: 0.3rem; gap: 0.35rem; }
 .small-window .bar .circle { --size: 2.5rem; }
 .small-window #corner, .small-window .top { margin: 0.5rem; }
-.small-window #recording { min-height: 0; padding: 0.15rem 0.7rem; font-size: 0.75rem; }
+.small-window :is(#recording, #translating) { min-height: 0; padding: 0.15rem 0.7rem; font-size: 0.75rem; }
 .small-window #stop-recording { display: none; }
 .small-window :is([data-view="one"][data-others="1"], [data-view="grid"][data-others="2"]) #you { width: clamp(4.5rem, 24vw, 9rem); margin: 0.6rem; aspect-ratio: 16 / 10; }
 .small-window .person .avatar { width: 3rem !important; height: 3rem !important; font-size: 1.1rem !important; }

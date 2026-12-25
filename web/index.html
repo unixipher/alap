@@ -62,6 +62,7 @@
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a9 9 0 1 0 11 11Z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-board" viewBox="0 0 24 24"><path d="M3 4h18M5 4v12h14V4M12 16v3M8 21l4-2 4 2M8.5 12c1.5-4 3 0 4-2s2-1 3-2"/></symbol>
+  <symbol id="i-translate" viewBox="0 0 24 24"><path d="M3 6h10M8 3.5V6M11 6c-.8 4-3.6 7-7.5 8.5M5.5 9c1.3 2.3 3.4 4.2 6 5.2M12.5 20.5l4.25-10 4.25 10M14 17.2h5.5"/></symbol>
   <symbol id="i-rooms" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></symbol>
   <symbol id="i-select" viewBox="0 0 24 24"><path d="m5 3 14 8-6 2-3 6Z"/></symbol>
   <symbol id="i-hand" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9.5 5.5 12 3l2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5"/></symbol>
@@ -155,7 +156,7 @@
           <p class="bubble"><small>Ravi</small>Sure, one second.</p>
         </div>
         <h3>Read what they say</h3>
-        <p>Live captions in English. Your own computer makes them, so no other service hears the call.</p>
+        <p>Live captions in English. Your own computer makes them, so no other service hears the call. When you want, AI translates them.</p>
       </article>
       <article>
         <div class="show" aria-hidden="true">
@@ -357,6 +358,7 @@
 
   <div class="top">
     <div class="pill" id="time"><span class="dot"></span><span id="clock"></span></div>
+    <div class="pill" id="translating" role="status" hidden><svg aria-hidden="true"><use href="#i-translate"/></svg><span id="translating-by"></span></div>
     <div class="pill" id="place" hidden><span id="place-name"></span><button class="circle small" id="open-rooms" aria-label="Breakout rooms" title="Breakout rooms" aria-expanded="false" aria-controls="rooms"><svg><use href="#i-rooms"/></svg></button></div>
     <button class="circle" id="open-link" aria-label="Show the link"><svg><use href="#i-link"/></svg></button>
     <button class="circle" id="draw" aria-label="Draw on the screen" title="Draw on the screen" hidden><svg><use href="#i-pen"/></svg></button>
@@ -404,6 +406,11 @@
       <label class="option">Noise cancellation <button class="circle" id="quiet" aria-label="Noise cancellation"><svg><use href="#i-wave"/></svg></button></label>
       <label class="option" id="record-option" hidden>Record this call <button class="circle" id="record" aria-label="Record this call"><svg><use href="#i-record"/></svg></button></label>
       <label class="option" id="captions-option">Captions in English <button class="circle" id="captions" aria-label="Captions in English"><svg><use href="#i-captions"/></svg></button></label>
+      <label class="option" id="translate-option" hidden>Translate captions <button class="circle" id="translate" aria-label="Translate captions" aria-pressed="false" aria-expanded="false" aria-controls="translate-box"><svg><use href="#i-translate"/></svg></button></label>
+      <div id="translate-box" hidden>
+        <ul id="languages" role="listbox" aria-label="Translate captions to" tabindex="0"></ul>
+        <p class="quiet">An AI by NVIDIA reads what the others say. Everyone sees that you translate.</p>
+      </div>
       <div class="option" id="blur-option" role="group" aria-label="Background blur" hidden>
         <span>Background blur</span>
         <div id="levels">

@@ -13,7 +13,8 @@ import * as sound from "./sound.js";
 import * as watch from "./watch.js";
 import { Recorder, canRecord } from "./record.js";
 import * as recordings from "./recordings.js";
-import { available as canSumUp } from "./summary.js";
+import { available as hasAi } from "./summary.js";
+import { LANGUAGES, translate } from "./translate.js";
 import * as rooms from "./rooms.js";
 
 let small = null; // the small window, when the call is in it
@@ -933,6 +934,7 @@ async function startCaptions() {
 function stopCaptions() {
   captions?.stop();
   captions = null;
+  setLanguage("");
   for (const place of [...lines.keys()]) removeCaption(place);
   drawCaptions();
 }
@@ -965,8 +967,14 @@ function showCaption(place, text, isEnd) {
   line.words.firstElementChild?.remove();
   line.words.append(Object.assign(document.createElement("span"), { textContent: all }));
   if (isEnd) line.said = all.slice(-200).replace(/^\S*\s/, (cut) => (all.length > 200 ? "" : cut));
+  const hasMore = isEnd && language && place !== YOU; // you know what you said
+  if (hasMore) showTranslation(place, line, text);
+  keepCaption(place, line, isEnd && !hasMore ? 4000 : 8000);
+}
+
+function keepCaption(place, line, time) {
   clearTimeout(line.timer);
-  line.timer = setTimeout(() => removeCaption(place), isEnd ? 4000 : 8000);
+  line.timer = setTimeout(() => removeCaption(place), time);
 }
 
 function removeCaption(place) {
@@ -975,6 +983,109 @@ function removeCaption(place) {
   line?.element.remove();
   lines.delete(place);
 }
+
+// ---------- captions in another language ----------
+//
+// Each sentence goes to an AI service when it is finished, but only what the others say. They see who does that.
+
+let language = "";
+let badNews = 0; // when we last said that it does not work
+
+async function showTranslation(place, line, text) {
+  const to = language;
+  const piece = { text: "" };
+  line.pieces = [...(line.pieces ?? []).slice(-2), piece]; // they may come back in another order
+  try {
+    piece.text = await translate(text, to);
+  } catch (error) {
+    console.warn(error);
+    if (language === to && Date.now() - badNews > 30_000) {
+      badNews = Date.now();
+      drawCaptions("Translation does not work now. The captions go on in English.");
+      setTimeout(() => captions && drawCaptions(), 5000);
+    }
+  }
+  if (!piece.text || language !== to || lines.get(place) !== line) return;
+  if (!line.other) {
+    line.other = Object.assign(document.createElement("span"), { lang: to, dir: "auto", className: "translated" });
+    line.element.classList.add("two");
+    line.element.append(line.other);
+  }
+  const words = line.pieces.map(({ text }) => text).filter(Boolean).join(" ");
+  line.other.replaceChildren(Object.assign(document.createElement("span"), { textContent: words }));
+  keepCaption(place, line, 8000); // time to read it
+}
+
+function setLanguage(next) {
+  if (next !== language) for (const place of [...lines.keys()]) removeCaption(place);
+  language = next;
+  if (call && call.translating !== Boolean(next)) {
+    call.translating = Boolean(next);
+    call.on.changed(); // the others know it before the first words go out
+  }
+  drawTranslating();
+  drawLanguages();
+}
+
+// Everyone sees who translates, all the time.
+function drawTranslating() {
+  const names = lastPeople.filter(({ translating }) => translating).map(({ name }) => name);
+  if (language) names.unshift("You");
+  $("translating").hidden = !names.length;
+  const text = names.length ? `${list(names)} ${names.length > 1 || language ? "translate" : "translates"} with AI` : "";
+  if ($("translating-by").textContent !== text) $("translating-by").textContent = text;
+}
+
+// The focus stays on the list, and `atLanguage` is the line that Enter would choose.
+let atLanguage = 0;
+const choices = [["", "Off", "Off"], ...LANGUAGES];
+
+$("languages").append(...choices.map(([code, name, english], n) => {
+  const line = Object.assign(document.createElement("li"), { id: `language-${n}`, role: "option", textContent: name, ariaLabel: english });
+  if (code) line.lang = code;
+  line.onclick = () => chooseLanguage(n);
+  return line;
+}));
+
+function drawLanguages() {
+  $("translate").setAttribute("aria-pressed", Boolean(language));
+  [...$("languages").children].forEach((line, n) => {
+    line.ariaSelected = String(choices[n][0] === language);
+    line.classList.toggle("active", n === atLanguage);
+  });
+  $("languages").setAttribute("aria-activedescendant", `language-${atLanguage}`);
+}
+
+function chooseLanguage(n) {
+  atLanguage = n;
+  const [code] = choices[n];
+  if (code) {
+    captionsForRecording = false; // now it is your own choice
+    if (!captions) startCaptions();
+  }
+  setLanguage(code);
+}
+
+$("languages").onkeydown = (event) => {
+  const steps = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 2, ArrowUp: -2, Home: -99, End: 99 }; // there are two in a row
+  if (event.key === "Enter" || event.key === " ") chooseLanguage(atLanguage);
+  else if (steps[event.key]) {
+    atLanguage = Math.max(0, Math.min(choices.length - 1, atLanguage + steps[event.key]));
+    drawLanguages();
+  } else return;
+  event.preventDefault();
+};
+$("translate").onclick = () => {
+  const open = $("translate-box").hidden;
+  $("translate-box").hidden = !open;
+  $("translate").setAttribute("aria-expanded", open);
+  if (!open) return;
+  atLanguage = choices.findIndex(([code]) => code === language);
+  drawLanguages();
+  $("languages").focus({ preventScroll: true });
+  $("translate-box").scrollIntoView({ block: "nearest" });
+};
+if (canCaption) hasAi().then((yes) => ($("translate-option").hidden = !yes));
 
 $("captions").onclick = () => {
   captionsForRecording = false; // now it is your own choice
@@ -1270,6 +1381,7 @@ function stopRecording() {
 
 // Everyone sees who records, all the time.
 function drawRecording() {
+  drawTranslating();
   const names = lastPeople.filter(({ recording }) => recording).map(({ name }) => name);
   if (recorder) names.unshift("You");
   $("recording").hidden = !names.length;
@@ -1514,7 +1626,7 @@ account.onUser((user) => {
   if (!me) {
     leave();
     $("features").hidden = Boolean(roomInLink()); // someone who was invited only wants to join
-    canSumUp().then((yes) => ($("show-ai").hidden = $("show-summary").hidden = !yes));
+    hasAi().then((yes) => ($("show-ai").hidden = $("show-summary").hidden = !yes));
     $("login-text").textContent = roomInLink()
       ? "You are invited to a video call. Log in to join."
       : "Start a call, send the link, and talk. Nothing to install.";

@@ -1,9 +1,9 @@
 //! The Alap server. It shows the website and passes video and sound between the people of a call.
 
+mod ai;
 mod login;
 mod media;
 mod rooms;
-mod summary;
 
 use std::{
     env,
@@ -27,12 +27,12 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use ai::{Ai, Caption, MAX_TRANSCRIPT, Summary};
 use login::Login;
 use media::Command;
 use rooms::{Ask, CLOSING, Entry, MAX_CHAT, MAX_DRAW, MAX_KEY, Person, Rooms, Tell, is_code};
 use serde::Deserialize;
 use serde_json::json;
-use summary::{MAX_TRANSCRIPT, Summaries, Summary};
 use tokio::{
     sync::mpsc::{UnboundedSender, unbounded_channel},
     time::{Instant, interval, timeout},
@@ -55,7 +55,7 @@ struct App {
     clerk_key: Option<String>,
     recording_secret: Option<String>,
     login: Option<Login>,
-    summaries: Option<Summaries>,
+    ai: Option<Ai>,
     next_connection: AtomicU64,
 }
 
@@ -81,7 +81,7 @@ async fn main() {
         format!("{bytes:?}")
     });
     let media = start_media();
-    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, clerk_key, recording_secret, login, summaries: Summaries::new(), next_connection: AtomicU64::new(1) });
+    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, clerk_key, recording_secret, login, ai: Ai::new(), next_connection: AtomicU64::new(1) });
 
     let minute = app.clone();
     tokio::spawn(async move {
@@ -100,6 +100,7 @@ async fn main() {
         .route("/settings.json", get(settings))
         .route("/recording-key", post(recording_key))
         .route("/summary", post(summary).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT + 1000)))
+        .route("/translate", post(translate).layer(DefaultBodyLimit::max(10_000)))
         .route_service("/privacy", ServeFile::new(format!("{web}/privacy.html")))
         .route_service("/terms", ServeFile::new(format!("{web}/terms.html")))
         .fallback_service(
@@ -141,7 +142,7 @@ fn own_ip() -> Option<IpAddr> {
 }
 
 async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
-    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.summaries.is_some() }))
+    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.is_some() }))
 }
 
 /// Recordings stay in the browser, locked with this key. We give it only to the account that made them, so nobody
@@ -164,9 +165,16 @@ async fn who_asks(app: &App, headers: &HeaderMap) -> Result<String, StatusCode> 
 
 /// Someone pressed the button to sum up a recorded call. The body is its transcript.
 async fn summary(State(app): State<Arc<App>>, headers: HeaderMap, transcript: String) -> Result<Json<Summary>, StatusCode> {
-    let summaries = app.summaries.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    let ai = app.ai.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
     let user = who_asks(&app, &headers).await?;
-    summaries.make(&user, &transcript).await.map(Json)
+    ai.sum_up(&user, &transcript).await.map(Json)
+}
+
+/// Someone wants live captions in another language. This is one of them.
+async fn translate(State(app): State<Arc<App>>, headers: HeaderMap, Json(caption): Json<Caption>) -> Result<String, StatusCode> {
+    let ai = app.ai.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    let user = who_asks(&app, &headers).await?;
+    ai.translate(&user, &caption).await
 }
 
 /// Always the same key for the same account. It changes when the secret changes, and then old recordings stay locked.

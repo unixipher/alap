@@ -19,7 +19,7 @@
   <p class="quiet">Last changed on December 25, 2026</p>
   <h2>In short</h2>
   <ul>
-    <li>We cannot see, hear or read your calls. They are end-to-end encrypted.</li>
+    <li>We cannot see, hear or read your calls. They are end-to-end encrypted. Only when someone uses AI, for a translation or a summary, some of the text leaves that protection.</li>
     <li>Recordings stay in your own browser. We never get them.</li>
     <li>We show no ads, sell nothing about you, and do not follow what you do on other websites.</li>
     <li>We have no database of calls.</li>
@@ -29,7 +29,7 @@
   <p>The other people in a call see your name. People who log in and open the link to a call also see the names of those who are in it.</p>
   <h2>Your calls</h2>
   <p>Video, sound, chat, reactions and drawings are encrypted in your browser and opened in the browsers of the people you talk to. They pass through our server, but it does not have the key.</p>
-  <p>To connect a call, our server needs to know some things: your name and account number, your IP address, the link, when you are there, who is in which breakout room, and if your microphone, camera, screen sharing or recording is on. This is only in its memory. It is gone a short time after the call ends, and always when the server starts again.</p>
+  <p>To connect a call, our server needs to know some things: your name and account number, your IP address, the link, when you are there, who is in which breakout room, and if your microphone, camera, screen sharing, recording or translation is on. This is only in its memory. It is gone a short time after the call ends, and always when the server starts again.</p>
   <p>Our server is in Singapore, with Amazon Web Services. We do not keep a list of visits. If something breaks, the server may write down an error, without what was said.</p>
   <h2>What stays in your browser</h2>
   <ul>
@@ -38,7 +38,10 @@
     <li>Your choices, such as dark mode and sounds.</li>
     <li>Cookies from Clerk that keep you logged in. We use no cookies for ads or statistics.</li>
   </ul>
-  <p>Live captions, noise cancellation and background blur also run on your own device. No other service hears or sees the call for them.</p>
+  <p>Live captions, noise cancellation and background blur also run on your own device. No other service hears or sees the call for them, unless someone translates the captions.</p>
+  <h2>Translated captions</h2>
+  <p>Someone in your call can choose to read the captions in another language. While they do that, their browser sends what the others say, as text, through our server to an AI service from NVIDIA. That part is not end-to-end encrypted. Everyone in the call sees who translates, all the time. We do not send the sound, or who said it, but names and private things that someone says out loud are in the text.</p>
+  <p>We keep no copy. NVIDIA may keep the text for up to 30 days. If you do not want this, ask that person to turn it off, or do not say private things while it is on.</p>
   <h2>AI summaries</h2>
   <p>These are made only when you press the button on a recorded call. Then the transcript goes through our server to an AI service from NVIDIA. That part is not end-to-end encrypted. We replace the names of the people in the call with "Person 1", "Person 2" and so on, but names and private things that someone said out loud are still in it.</p>
   <p>We keep no copy. NVIDIA may keep the text for up to 30 days. Do not use this button for calls with private or secret things in them.</p>
@@ -49,7 +52,7 @@
     <li><a href="https://clerk.com/legal/privacy">Clerk</a>, for the login</li>
     <li><a href="https://policies.google.com/privacy">Google</a>, for the login, and for the letters on this website. Your browser gets those from Google, so Google sees your IP address</li>
     <li><a href="https://aws.amazon.com/privacy/">Amazon Web Services</a>, for the server</li>
-    <li><a href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">NVIDIA</a>, only for AI summaries</li>
+    <li><a href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">NVIDIA</a>, only for translated captions and AI summaries</li>
   </ul>
   <p>They may keep data in other countries than yours.</p>
   <h2>Your rights</h2>

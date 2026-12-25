@@ -70,6 +70,7 @@ export class Call {
     this.on = on;
     this.over = false;
     this.recording = false; // you record the call, and the others see that
+    this.translating = false; // an AI service reads what the others say, and they see that too
     this.microphone = stream.getAudioTracks()[0];
     this.filter = null; // takes the noise out
     this.silent = false;
@@ -279,7 +280,7 @@ export class Call {
   }
   get state() {
     const picture = this.screen ? "screen" : this.camera ? "camera" : "off";
-    return { muted: this.muted, picture, turning: this.turning, playing: Boolean(this.tabSound), recording: this.recording };
+    return { muted: this.muted, picture, turning: this.turning, playing: Boolean(this.tabSound), recording: this.recording, translating: this.translating };
   }
 
   get quiet() { return Boolean(this.filter); }
