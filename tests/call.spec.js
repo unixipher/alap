@@ -50,6 +50,19 @@ async function join(context, host, link, name) {
   return page;
 }
 
+test("search engines find the first page, and never a call", async ({ request }) => {
+  const home = await request.get("/");
+  expect(home.headers()["x-robots-tag"]).toBeUndefined();
+  expect(home.headers().link).toBe('<http://localhost:5174/>; rel="canonical"');
+  expect((await request.get("/abc-defg-hij")).headers()["x-robots-tag"]).toBe("noindex");
+  expect(await (await request.get("/robots.txt")).text()).toContain("Sitemap: http://localhost:5174/sitemap.xml");
+  const map = await request.get("/sitemap.xml");
+  expect(map.headers()["content-type"]).toContain("xml");
+  const pages = [...(await map.text()).matchAll(/<loc>(.+?)<\/loc>/g)].map(([, page]) => page);
+  expect(pages).toHaveLength(3);
+  for (const page of pages) expect((await request.get(page)).status()).toBe(200);
+});
+
 test("start, let someone in, talk, leave and come back", async ({ context }) => {
   await context.grantPermissions(["camera", "microphone", "clipboard-read", "clipboard-write"]);
   const [asha, link] = await start(context);

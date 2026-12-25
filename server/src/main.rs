@@ -123,6 +123,8 @@ async fn main() {
     let router = Router::new()
         .route("/ws", get(connect))
         .route("/settings.json", get(settings))
+        .route("/robots.txt", get(robots))
+        .route("/sitemap.xml", get(sitemap))
         .route("/recording-key", post(recording_key))
         .route("/link", post(new_link))
         .route("/summary", post(summary).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT + 1000)))
@@ -256,22 +258,45 @@ async fn page(uri: Uri, headers: HeaderMap, index: String) -> Response {
     if !is_code(path) && !["", "sso-callback"].contains(&path) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let host = headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
-    match tokio::fs::read_to_string(index).await {
-        Ok(page) => Html(fill_in(&page, is_code(path), host)).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    let site = site(&headers);
+    let Ok(page) = tokio::fs::read_to_string(index).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    // Search engines may show the first page, but never the link to a call.
+    let search = if path.is_empty() {
+        [("link", format!("<{site}/>; rel=\"canonical\""))]
+    } else {
+        [("x-robots-tag", "noindex".to_string())]
+    };
+    (search, Html(fill_in(&page, is_code(path), &site))).into_response()
 }
 
-/// Fills in what other apps show when someone shares a link. They need the full address of the picture.
-fn fill_in(page: &str, is_call: bool, host: &str) -> String {
+/// The address of this website, as the browser knows it.
+fn site(headers: &HeaderMap) -> String {
+    let host = headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
     // The browser chooses the host, so it may not bring any HTML with it.
     let is_safe = host.chars().all(|c| c.is_ascii_alphanumeric() || ".:-".contains(c));
     let host = if is_safe { host } else { "" };
     let is_local = host.starts_with("localhost") || host.starts_with("127.");
-    let site = format!("{}://{host}", if is_local { "http" } else { "https" });
-    let title = if is_call { "Join my video call" } else { "Alap: simple video calls" };
-    page.replace("{title}", title).replace("{site}", &site)
+    format!("{}://{host}", if is_local { "http" } else { "https" })
+}
+
+/// Call links are not named here: a search engine must open one to see that it may not show it.
+async fn robots(headers: HeaderMap) -> String {
+    format!("User-agent: *\nAllow: /\n\nSitemap: {}/sitemap.xml\n", site(&headers))
+}
+
+async fn sitemap(headers: HeaderMap) -> Response {
+    let site = site(&headers);
+    let pages: String = ["", "privacy", "terms"].iter().map(|page| format!("  <url><loc>{site}/{page}</loc></url>\n")).collect();
+    let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{pages}</urlset>\n");
+    ([(header::CONTENT_TYPE, "application/xml")], xml).into_response()
+}
+
+/// Fills in what other apps show when someone shares a link. They need the full address of the picture.
+fn fill_in(page: &str, is_call: bool, site: &str) -> String {
+    let title = if is_call { "Join my video call" } else { "Alap: private video calls in your browser" };
+    page.replace("{title}", title).replace("{site}", site)
 }
 
 async fn connect(State(app): State<Arc<App>>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
@@ -580,8 +605,9 @@ mod tests {
     #[test]
     fn shared_links_show_the_logo() {
         let page = "{title} {site}/preview.png";
-        assert_eq!(fill_in(page, true, "ourdomain.com"), "Join my video call https://ourdomain.com/preview.png");
-        assert_eq!(fill_in(page, false, "localhost:5173"), "Alap: simple video calls http://localhost:5173/preview.png");
-        assert!(!fill_in(page, true, "\"><script>").contains('<'));
+        let from = |host: &'static str| site(&HeaderMap::from_iter([(header::HOST, HeaderValue::from_static(host))]));
+        assert_eq!(fill_in(page, true, &from("ourdomain.com")), "Join my video call https://ourdomain.com/preview.png");
+        assert_eq!(fill_in(page, false, &from("localhost:5173")), "Alap: private video calls in your browser http://localhost:5173/preview.png");
+        assert!(!fill_in(page, true, &from("\"><script>")).contains('<'));
     }
 }
