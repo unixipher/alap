@@ -21,9 +21,15 @@ const NOTES = `<script>
   const notes = () => JSON.parse(localStorage.notes ?? "[]");
   addEventListener("message", ({ data }) => {
     if (data.type === "read all") parent.postMessage({ type: "backup", notes: notes(), gone: [] }, "*");
+    if (data.type === "meet") {
+      const all = [...notes(), ...(data.back ?? []), ...data.notes];
+      localStorage.notes = JSON.stringify([...new Map(all.map((note) => [note.id, note])).values()]);
+      (window.opener ?? parent).postMessage({ type: "backup", notes: notes(), gone: [] }, "*");
+      if (data.close) setTimeout(() => close(), 100);
+    }
     if (data.type === "bring back") { localStorage.notes = JSON.stringify(data.notes); parent.postMessage({ type: "backup", count: data.notes.length }, "*"); }
   });
-  parent.postMessage({ type: "ready" }, "*");
+  (window.opener ?? parent).postMessage({ type: "ready" }, "*");
 </script>`;
 
 // The part of Google Drive that we use, in memory
@@ -84,8 +90,9 @@ class Drive {
 }
 
 // Another device: it has nothing, but the same Google Drive.
-async function device(browser, drive, name = "Tara Roy") {
+async function device(browser, drive, name = "Tara Roy", isSafari = browser.browserType().name() === "webkit") {
   const context = await browser.newContext();
+  if (isSafari) await context.addInitScript(() => (window.GestureEvent ??= class {}));
   await context.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
   await context.route("https://accounts.google.com/**", (route) => route.fulfill({ contentType: "text/javascript", body: GOOGLE }));
   await context.route("http://localhost:5190/**", (route) => route.fulfill({ contentType: "text/html", body: NOTES }));
@@ -171,7 +178,7 @@ test("a backup comes back on another device, with the password or the code, and 
     await expect(other.getByRole("alert").filter({ visible: true })).toHaveText("This password or code is not right.");
     await other.getByLabel("Password or recovery code").fill(secret);
     await button(other, "Open the backup").click();
-    await expect(other.getByText("Back on this device: 1 recording and 1 note.")).toBeVisible({ timeout: 15_000 });
+    await expect(other.getByText("Back on this device: 1 past call, 1 recording and 1 note.")).toBeVisible({ timeout: 15_000 });
     expect(await recorded(other)).toMatchObject([{ id, names: ["Omar Das"], noVideo: true, lines: [{ text: "The budget is nine thousand" }] }]);
     await button(other, "Back").click();
     await expect(other.locator("#calls strong").first()).toHaveText("Omar Das");
@@ -296,4 +303,47 @@ test("a weak password, a no, and a full Drive are told in plain words", async ({
   await expect(problem).toHaveCount(0);
   await expect(page.getByText(/^Last backup:/)).toBeVisible();
   await page.context().close();
+});
+
+test("in Safari, the notes also reach the Notes app itself, and come from there", async ({ browser }) => {
+  const drive = new Drive();
+  const old = await device(browser, drive, "Yara Roy");
+  await old.evaluate(async () => (await import("/my-notes.js")).bringNotes([{ id: "n1", title: "Plan", text: "Plan", changed: 5 }]));
+  await make(old);
+  await old.context().close();
+
+  const other = await device(browser, drive, "Yara Roy", true);
+  await unlock(other, PASSWORD);
+  await expect(other.getByText("Back on this device: 1 note.")).toBeVisible({ timeout: 15_000 });
+  await expect(other.getByText("Show 1 note in the Notes app too?")).toBeVisible();
+  const opens = other.waitForEvent("popup");
+  await button(other, "Yes").click();
+  const notes = await opens;
+  await expect.poll(() => notes.evaluate(() => JSON.parse(localStorage.notes ?? "[]").length)).toBe(1);
+
+  // Something new there comes into the next backup.
+  await notes.evaluate(() => { localStorage.notes = JSON.stringify([...JSON.parse(localStorage.notes), { id: "n2", title: "New", text: "New", changed: 9 }]); });
+  await notes.close();
+  await button(other, "Back up now").click();
+  await expect(other.getByText("Save what you wrote in the Notes app too?")).toBeVisible();
+  const again = other.waitForEvent("popup");
+  await button(other, "Yes").click();
+  const tab = await again;
+  await expect.poll(() => tab.isClosed()).toBe(true);
+  await expect.poll(() => drive.files.size).toBe(3); // the keys and two notes
+  await other.context().close();
+});
+
+test("you hear which videos are not in the backup", async ({ browser }) => {
+  const drive = new Drive();
+  const old = await device(browser, drive, "Zoya Roy");
+  await record(old, "hello");
+  await old.reload();
+  await make(old);
+  await expect(old.getByText(/^Last backup: .*, without 1 video$/)).toBeVisible();
+  await expect(old.getByText(/^Off, so they are not saved/)).toBeVisible();
+  const other = await device(browser, drive, "Zoya Roy");
+  await unlock(other, PASSWORD);
+  await expect(other.getByRole("alert").filter({ visible: true })).toHaveText(/^1 video never came into the backup/);
+  await Promise.all([old, other].map((page) => page.context().close()));
 });

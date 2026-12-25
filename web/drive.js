@@ -86,10 +86,13 @@ export async function save(name, data, old) {
     return (await ask(`${UPLOAD}/${old.id}?uploadType=media&fields=${FIELDS}`, { method: "PATCH", headers: { "content-type": "application/octet-stream" }, body: data })).json();
   }
   const line = `alap${crypto.randomUUID()}`;
-  const body = new Blob([
-    `--${line}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${about(name)}\r\n--${line}\r\ncontent-type: application/octet-stream\r\n\r\n`,
-    data, `\r\n--${line}--`,
-  ]);
+  const words = new TextEncoder();
+  const start = words.encode(`--${line}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${about(name)}\r\n--${line}\r\ncontent-type: application/octet-stream\r\n\r\n`);
+  const end = words.encode(`\r\n--${line}--`);
+  const body = new Uint8Array(start.length + data.length + end.length);
+  body.set(start);
+  body.set(data, start.length);
+  body.set(end, start.length + data.length);
   return (await ask(`${UPLOAD}?uploadType=multipart&fields=${FIELDS}`, { method: "POST", headers: { "content-type": `multipart/related; boundary=${line}` }, body })).json();
 }
 

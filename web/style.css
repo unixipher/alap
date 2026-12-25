@@ -264,7 +264,7 @@ header > * { pointer-events: auto; }
 #backup progress::-moz-progress-bar { border-radius: 99rem; background: var(--orange); }
 #lost { font-weight: 400; color: var(--quiet); }
 #backup-ask { gap: 0.6rem; padding: 0.4rem 0.4rem 0.4rem 1.2rem; background: var(--soft); text-align: left; }
-#backup-ask .circle:not(.stop) { background: var(--panel); }
+#backup-ask .circle:not(.stop, .main) { background: var(--panel); }
 
 /* ---------- the footer, and the pages with a lot of text ---------- */
 

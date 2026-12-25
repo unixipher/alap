@@ -85,12 +85,13 @@ async function openCopy(copies, secret) {
 
 // ---------- what this device knows ----------
 //
-// { id, key, last, videos, marks }. It is locked with the key of your account, like your recordings.
+// { id, key, last, videos, left, marks }. It is locked with the key of your account, like your recordings.
 // `marks` has what we last saved for each file: { name: { hash, md5 } }.
 
 let state = null;
 export const isOn = () => Boolean(state);
 export const last = () => state?.last ?? 0;
+export const videosLeft = () => state?.left ?? 0; // that are not in the last backup
 export const wantsVideos = () => state?.videos === true;
 const keep = () => recordings.writeMine("backup", state);
 
@@ -251,13 +252,14 @@ export const backUp = (step, free) => alone(async (files, tool, check) => {
   for (const id of mine?.gone ?? []) await drop(await tool.name("note", id));
   await keep();
 
+  const left = [];
+  for (const one of all) {
+    const name = await tool.name("video", one.id);
+    const isGoingOn = Date.now() - one.at - one.seconds * 1000 < 60_000; // in another tab
+    if (!one.noVideo && !isGoingOn && !files.has(name) && !marks[name]) left.push([name, one]);
+  }
+  state.left = state.videos ? 0 : left.length;
   if (state.videos) {
-    const left = [];
-    for (const one of all) {
-      const name = await tool.name("video", one.id);
-      const isGoingOn = Date.now() - one.at - one.seconds * 1000 < 60_000; // in another tab
-      if (!one.noVideo && !isGoingOn && !files.has(name) && !marks[name]) left.push([name, one]);
-    }
     const size = left.reduce((sum, [, one]) => sum + one.size, 0) || 1;
     let done = 0;
     for (const [name, { id }] of left) {
@@ -304,7 +306,7 @@ async function* lockedParts(tool, name, pieces, wait) {
 
 export const restore = (step, free, withVideos) => alone(async (files, tool, check) => {
   const small = [...files.values()].filter(({ name }) => name.startsWith("a"));
-  const found = { calls: 0, notes: 0, videos: 0, broken: 0, notesMissing: false };
+  const found = { past: 0, calls: 0, notes: 0, allNotes: [], videos: 0, broken: 0, notesMissing: false };
   const notes = [];
   const have = new Map((await recordings.list()).map((one) => [one.id, one]));
   let n = 0;
@@ -319,7 +321,11 @@ export const restore = (step, free, withVideos) => alone(async (files, tool, che
       found.broken++;
       return;
     }
-    if (item.kind === "history") await recordings.changeRecent((calls) => joined(calls, item.calls));
+    if (item.kind === "history") await recordings.changeRecent((calls) => {
+      const all = joined(calls, item.calls);
+      found.past = all.length - calls.length;
+      return all;
+    });
     else if (item.kind === "note") notes.push(item.note);
     else if (item.kind === "call") {
       const known = have.get(item.info.id);
@@ -336,6 +342,7 @@ export const restore = (step, free, withVideos) => alone(async (files, tool, che
   step("Bringing back your calls and notes...", 0);
   const queue = [...small];
   await Promise.all([1, 2, 3, 4].map(async () => { for (let file; (file = queue.shift());) await one(file); }));
+  found.allNotes = notes;
   if (notes.length) {
     const count = await bringNotes(notes);
     found.notesMissing = count === null;
@@ -345,9 +352,11 @@ export const restore = (step, free, withVideos) => alone(async (files, tool, che
   await keep();
 
   const missing = [];
+  found.lost = 0; // their videos never came into the backup
   for (const call of have.values()) {
     const file = call.noVideo && files.get(await tool.name("video", call.id));
     if (file) missing.push([call, file]);
+    else if (call.noVideo) found.lost++;
   }
   const size = missing.reduce((sum, [, file]) => sum + Number(file.size), 0);
   if (!withVideos) return { ...found, left: missing.length, size };

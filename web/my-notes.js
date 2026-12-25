@@ -70,25 +70,34 @@ addEventListener("message", async ({ source, origin, data }) => {
 
 // ---------- for the backup ----------
 
-// Asks Notes in a hidden frame. Returns null when it does not answer, or has no key.
+// Waits until Notes is open there, asks it, and returns the answer. It is null when none comes.
+async function talk(place, message, wait) {
+  let hear;
+  const answer = await new Promise((done) => {
+    const late = setTimeout(done, wait, null);
+    hear = async ({ source, origin, data }) => {
+      if (source !== place() || origin !== NOTES) return;
+      if (data.type === "ready") {
+        const said = await message;
+        if (said) return place()?.postMessage(said, NOTES);
+      } else if (data.type !== "backup") return;
+      clearTimeout(late);
+      done(data.type !== "backup" || data.problem ? null : data);
+    };
+    addEventListener("message", hear);
+  });
+  removeEventListener("message", hear);
+  return answer;
+}
+
+// In a frame that nobody sees
 async function askNotes(message, wait = 15_000) {
   const account = await recordings.notesAccount();
   if (!account) return null;
   const hidden = Object.assign(document.createElement("iframe"), { src: NOTES, hidden: true, title: "Notes" });
-  let hear;
-  const answer = await new Promise((done) => {
-    const late = setTimeout(done, wait, null);
-    hear = ({ source, origin, data }) => {
-      if (source !== hidden.contentWindow || origin !== NOTES) return;
-      if (data.type === "ready") hidden.contentWindow.postMessage({ ...message, account }, NOTES);
-      if (data.type !== "backup") return;
-      clearTimeout(late);
-      done(data.problem ? null : data);
-    };
-    addEventListener("message", hear);
-    document.body.append(hidden);
-  });
-  removeEventListener("message", hear);
+  const answer = talk(() => hidden.contentWindow, { ...message, account }, wait);
+  document.body.append(hidden);
+  await answer;
   hidden.remove();
   return answer;
 }
@@ -96,6 +105,21 @@ async function askNotes(message, wait = 15_000) {
 export const notesFor = () => askNotes({ type: "read all" });
 // How many were new or newer than here
 export const bringNotes = async (notes) => (await askNotes({ type: "bring back", notes }, 60_000))?.count ?? null;
+
+// Safari, and every browser on an iPhone, keeps the notes of a frame and those of the Notes app apart, and neither can
+// see the other. Only a tab that we open may talk with us. So there we open the app, and both get the same notes.
+export const areApart = "GestureEvent" in window;
+
+// Call this directly from a press. `back` are notes from the backup, and `close` closes the tab when it is done.
+// Returns if it worked.
+export async function meetNotes({ back = [], close = false } = {}) {
+  const tab = window.open(NOTES, "_blank");
+  if (!tab) throw new Error("Your browser blocked the Notes app. Please allow it and press again.");
+  const message = Promise.all([recordings.notesAccount(), notesFor()])
+    .then(([account, mine]) => account && mine && { type: "meet", account, notes: mine.notes, gone: mine.gone, back, close });
+  const theirs = await talk(() => tab, message, 30_000);
+  return Boolean(theirs && await askNotes({ type: "meet", notes: theirs.notes, gone: theirs.gone }));
+}
 
 // ---------- the call ----------
 

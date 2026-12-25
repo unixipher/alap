@@ -98,6 +98,10 @@ function drawTheme() {
   myNotes.setTheme(theme);
 }
 $("notes-link").href = myNotes.NOTES;
+if (myNotes.areApart) $("notes-link").onclick = (event) => {
+  event.preventDefault();
+  myNotes.meetNotes().catch(explain);
+};
 $("theme").onclick = $("dark").onclick = () => {
   localStorage.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   drawTheme();
@@ -392,10 +396,10 @@ function drawBackup() {
     ? "Connect Google Drive again to save what is new, or to bring something back."
     : "Keep your calls, transcripts, summaries and notes in your own Google Drive, so a new phone or computer has them too.";
   const last = backup.last();
-  $("backup-last").textContent = last ? `Last backup: ${dayOf(last)}` : "Nothing is saved yet.";
+  $("backup-last").textContent = last ? `Last backup: ${dayOf(last)}${backup.videosLeft() ? `, without ${many(backup.videosLeft(), "video")}` : ""}` : "Nothing is saved yet.";
   $("backup-videos").setAttribute("aria-pressed", backup.wantsVideos());
   const size = recorded.reduce((sum, one) => sum + (one.noVideo ? 0 : one.size), 0);
-  $("videos-size").textContent = size ? `${sizeOf(size)} on this device` : "There are none on this device";
+  $("videos-size").textContent = size ? `${backup.wantsVideos() ? "On" : "Off, so they are not saved"} • ${sizeOf(size)}` : "There are none on this device";
 }
 function showStep(name) {
   askSure(null);
@@ -408,8 +412,9 @@ const showProgress = (text, part) => {
   if ($("backup-step").textContent !== text) $("backup-step").textContent = text;
   $("backup-part").value = part;
 };
-function askSure(text, action, deletes = true) {
-  sure = text && action;
+// `isDirect` is for an action that opens a tab, as a browser allows that only right after the press.
+function askSure(text, action, deletes = true, isDirect = false, otherwise = null) {
+  sure = text && { action, isDirect, otherwise };
   icon($("backup-yes"), "check", deletes ? "Yes, delete it for good" : "Yes");
   $("backup-yes").classList.toggle("stop", deletes);
   $("backup-yes").classList.toggle("main", !deletes);
@@ -469,11 +474,15 @@ $("connect-drive").onclick = () => withDrive(async () => {
   else await saveBackup();
 });
 
-async function saveBackup() {
+async function saveBackup(hasAllNotes = !myNotes.areApart) {
   showProgress("Saving your calls...", 0);
   const { notesMissing } = await backup.backUp(showProgress, ofCall);
   showStep("ready");
   if (notesMissing) say("Your notes could not be read, so they are not in this backup. Please try again later.");
+  else if (!hasAllNotes) askSure("Save what you wrote in the Notes app too?", async () => {
+    if (await myNotes.meetNotes({ close: true })) return withDrive(() => saveBackup(true));
+    say("The Notes app did not answer. Please try again.");
+  }, false, true);
 }
 
 function showCode(code) {
@@ -520,11 +529,19 @@ async function bringBack(withVideos) {
   changeRecent();
   await loadRecordings();
   showStep("ready");
-  const parts = [found.calls && many(found.calls, "recording"), found.notes && many(found.notes, "note"), found.videos && many(found.videos, "video")].filter(Boolean);
+  const parts = [found.past && many(found.past, "past call"), found.calls && many(found.calls, "recording"), found.notes && many(found.notes, "note"), found.videos && many(found.videos, "video")].filter(Boolean);
   $("backup-last").textContent = parts.length ? `Back on this device: ${list(parts)}.` : "Everything is on this device already.";
   if (found.broken) say(`${many(found.broken, "file")} of the backup could not be opened.`);
   else if (found.notesMissing) say("Your notes did not come back, as the Notes app did not answer. Please try again later.");
-  if (found.left) askSure(`Bring back ${many(found.left, "video")} too? ${sizeOf(found.size)}`, () => bringBack(true), false);
+  else if (found.lost) say(`${many(found.lost, "video")} never came into the backup. On the device that recorded it, turn on "Videos too" and back up again.`);
+  const askVideos = () => found.left && askSure(`Bring back ${many(found.left, "video")} too? ${sizeOf(found.size)}`, () => bringBack(true), false);
+  // Safari has them only for calls until now, and not in the Notes app.
+  if (myNotes.areApart && found.allNotes.length && !withVideos) askSure(`Show ${many(found.allNotes.length, "note")} in the Notes app too?`, async () => {
+    const worked = await myNotes.meetNotes({ back: found.allNotes });
+    if (!worked) say("The Notes app did not answer. Please try again.");
+    askVideos();
+  }, false, true, askVideos);
+  else askVideos();
 }
 $("backup-open").onsubmit = (event) => {
   event.preventDefault();
@@ -542,7 +559,7 @@ $("backup-open").onsubmit = (event) => {
     await bringBack(false);
   });
 };
-$("back-up").onclick = () => withDrive(saveBackup);
+$("back-up").onclick = () => withDrive(() => saveBackup());
 $("bring-back").onclick = () => withDrive(() => bringBack(false));
 $("backup-videos").onclick = async () => {
   await backup.setVideos(!backup.wantsVideos());
@@ -556,11 +573,16 @@ const deleteAll = async () => {
 };
 $("delete-backup").onclick = () => askSure("Delete the backup for good? What is on this device stays.", deleteAll);
 $("lost-both").onclick = () => askSure("Then nobody can open it. Delete it, and start a new one?", deleteAll);
-$("backup-no").onclick = () => askSure(null);
-$("backup-yes").onclick = () => {
-  const action = sure;
+$("backup-no").onclick = () => {
+  const { otherwise } = sure;
   askSure(null);
-  return withDrive(action);
+  otherwise?.();
+};
+$("backup-yes").onclick = () => {
+  const { action, isDirect } = sure;
+  askSure(null);
+  say("");
+  return isDirect ? action().catch(explain) : withDrive(action);
 };
 
 // While Google still lets us, what is new goes into the backup by itself.
