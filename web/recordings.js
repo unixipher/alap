@@ -1,4 +1,4 @@
-// Recorded calls with their transcripts. They stay in this browser, in its own database, and never go to our server.
+// Recorded calls with their transcripts, and the list of recent calls. They stay in this browser, in its own database, and never go to our server.
 //
 // Everything is locked with a key that belongs to one account. Our server gives that key only to someone who is
 // logged in with that account, and this page never saves it. So after a login with another account, the
@@ -13,6 +13,7 @@ const words = new TextEncoder();
 let account = null; // { owner, key } of the person who is logged in
 let turn = 0; // goes up when someone logs in or out
 let opened = null;
+let unlocking = null;
 
 function database() {
   return (opened ??= new Promise((done, fail) => {
@@ -47,7 +48,9 @@ async function change(work) {
 // ---------- the key ----------
 
 // Returns whether this person can record.
-export async function unlock() {
+export const unlock = () => (unlocking = getKey());
+
+async function getKey() {
   const mine = ++turn;
   account = null;
   const response = await fetch("/recording-key", { method: "POST", headers: { authorization: `Bearer ${await token()}` } });
@@ -74,6 +77,64 @@ async function lock({ key }, place, data) {
 }
 const open = ({ key }, place, { iv, data }) =>
   crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: words.encode(place) }, key, data);
+
+// ---------- recent calls ----------
+//
+// The list is small, so it is in localStorage, and each account has its own. It is still there after a logout.
+// Without a key, such as when the server has no secret, it is not locked, and a logout deletes it.
+
+const bytes = (text) => Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
+const text = (data) => btoa(String.fromCharCode(...new Uint8Array(data)));
+
+async function readRecent({ owner, key }) {
+  const saved = localStorage[`recent ${owner}`];
+  if (!saved) return [];
+  try {
+    const [iv, data] = saved.split(" ").map(bytes);
+    return JSON.parse(new TextDecoder().decode(await open({ key }, "recent", { iv, data })));
+  } catch (error) {
+    console.warn("Could not open the recent calls", error);
+    return [];
+  }
+}
+
+function readUnlocked() {
+  try {
+    return JSON.parse(localStorage.recent) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// Changes the list with `work`, and returns it, or null when someone else is logged in by now.
+export async function changeRecent(work = (calls) => calls) {
+  const mine = turn;
+  await unlocking?.catch(() => {});
+  // Two tabs must not write at the same time.
+  return navigator.locks.request("alap recent", async () => {
+    if (mine !== turn) return null;
+    const who = account;
+    if (!who) {
+      const calls = work(readUnlocked());
+      localStorage.recent = JSON.stringify(calls);
+      return calls;
+    }
+    // Calls from before there was a lock, or from a moment without a key
+    const locked = await readRecent(who);
+    const loose = readUnlocked().filter(({ id }) => !locked.some((past) => past.id === id));
+    const calls = work([...locked, ...loose].sort((a, b) => b.at - a.at));
+    const { iv, data } = await lock(who, "recent", words.encode(JSON.stringify(calls)));
+    localStorage[`recent ${who.owner}`] = `${text(iv)} ${text(data)}`;
+    localStorage.removeItem("recent");
+    return mine === turn ? calls : null;
+  });
+}
+
+// At once, so nothing is left when the page closes right after this
+export function clearRecent() {
+  localStorage.removeItem("recent");
+  if (account) localStorage.removeItem(`recent ${account.owner}`);
+}
 
 // ---------- saving ----------
 

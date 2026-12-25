@@ -98,7 +98,7 @@ h2 { font-weight: 500; font-size: 1.15rem; letter-spacing: -0.01em; }
 /* ---------- pages: one big white panel ---------- */
 
 .page, #call { display: none; }
-[data-page="loading"] #loading, [data-page="login"] #login, [data-page="home"] #home, [data-page="join"] #join, [data-page="watch"] #watch { display: flex; }
+[data-page="loading"] #loading, [data-page="login"] #login, [data-page="home"] #home, [data-page="join"] #join, [data-page="schedule"] #schedule, [data-page="watch"] #watch { display: flex; }
 [data-page="call"] #call, .away[data-page="call"] #away { display: flex; }
 [data-page="call"] #call { display: grid; }
 [data-page="call"] header { display: none; }
@@ -126,7 +126,9 @@ header {
   align-items: center;
   justify-content: space-between;
   padding: clamp(1rem, 2.5vw, 1.75rem);
+  pointer-events: none; /* its empty parts lie over the top of the page */
 }
+header > * { pointer-events: auto; }
 .brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 500; font-size: 1.35rem; letter-spacing: -0.02em; }
 .brand img { width: 2.75rem; height: 2.75rem; }
 
@@ -173,12 +175,67 @@ header {
 #calls .said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; color: var(--orange-text); font-size: 0.9rem; }
 #recent .row { gap: 0.6rem; }
 #recent h2 { flex: 1; }
+.row:has(> #clear-ask:not([hidden])) h2 { display: none; }
+#clear-ask { flex: 1; gap: 0.5rem; }
+#clear-ask span { flex: 1; font-weight: 500; }
+#clear-ask .circle:not(.stop) { background: var(--soft); }
 #nothing { padding: 0.8rem 0; }
 #finder { flex: none; margin-bottom: 0.7rem; padding: 0.35rem 0.35rem 0.35rem 1.1rem; background: var(--soft); }
 #finder:focus-within { box-shadow: 0 0 0 2px var(--orange); }
 #find { flex: 1; min-width: 0; height: 2rem; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
 #find::placeholder { color: var(--quiet); }
 #finder .circle { background: var(--panel); }
+
+#ways { display: flex; justify-content: center; gap: 1.6rem; }
+#ways > div, #calendars > div { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+#ways > div { width: 7.5rem; }
+
+/* ---------- a call for later ---------- */
+
+#schedule > .row { width: min(100%, 26rem); gap: 0.8rem; justify-content: start; }
+#schedule h2 { font-size: 1.5rem; letter-spacing: -0.025em; }
+#plan { position: relative; width: min(100%, 26rem); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; text-align: left; }
+#plan .wide { grid-column: 1 / -1; }
+#plan label { color: var(--quiet); font-size: 0.9rem; }
+#plan input { display: block; width: 100%; min-width: 0; height: 2.75rem; margin-top: 0.2rem; padding: 0 1.1rem; border: 0; outline: 0; border-radius: 99rem; background: var(--soft); color: var(--text); font: 400 1rem "DM Sans", system-ui, sans-serif; text-align: left; }
+#plan .choice { overflow: hidden; padding-right: 2.6rem; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237d888d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 1rem center / 1.1rem no-repeat var(--soft); text-overflow: ellipsis; cursor: pointer; }
+#plan input:is(:focus, [aria-expanded="true"]) { box-shadow: 0 0 0 2px var(--orange); }
+#plan ::placeholder { color: var(--quiet); }
+
+/* Our own pickers, see picker.js */
+#picker { position: absolute; left: 0; z-index: 1; width: min(100%, 20.5rem); padding: 1rem; border: 1px solid var(--line); border-radius: 1.75rem; background: var(--panel); box-shadow: 0 12px 50px rgba(31, 38, 41, 0.16); }
+#picker.for-time { left: auto; right: 0; }
+#picker.for-one { display: flex; justify-content: space-around; width: 100%; }
+.for-one .quiet { display: block; margin: 0 0 0.3rem 0.3rem; font-size: 0.85rem; }
+#picker .row strong { font-weight: 500; }
+#picker > .quiet { display: block; margin: 0 0 0.3rem 0.3rem; font-size: 0.85rem; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); justify-items: center; row-gap: 0.15rem; margin-top: 0.7rem; }
+.days .quiet { font-size: 0.8rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.for-time > .chips { display: grid; grid-template-columns: repeat(6, auto); justify-content: space-between; }
+#picker .chips + :is(.quiet, .row) { margin-top: 0.8rem; }
+.chip { --size: 2.5rem; font: 400 0.95rem "DM Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.days .chip { background: none; }
+#picker .chip:hover { background: var(--tint); }
+.chip[aria-current] { box-shadow: inset 0 0 0 1.5px var(--orange); }
+#picker .chip[aria-pressed="true"] { background: #c24700; color: #fff; }
+.chip:disabled { opacity: 0.35; }
+.chip:focus-visible { outline-width: 2px; outline-offset: 2px; }
+@media (max-width: 22rem) { #picker { padding: 0.8rem 0.6rem; } .chip { --size: 2.1rem; } }
+
+#plan-when { font-weight: 500; }
+#calendars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; width: min(100%, 26rem); }
+#calendars .caption { font-size: 0.85rem; line-height: 1.2; }
+#calendars [aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+@media (max-width: 24rem) {
+  #schedule { gap: 0.45rem; padding-bottom: 0.8rem; }
+  #plan { gap: 0.4rem; }
+  #plan input { height: 2.6rem; padding-left: 0.8rem; }
+  #plan .choice { padding-right: 1.9rem; background-position-x: right 0.6rem; }
+}
+#plan-bar { max-width: 100%; margin-top: 0.4rem; padding: 0.3rem 0.3rem 0.3rem 1.2rem; gap: 0.8rem; background: var(--soft); }
+#plan-bar .circle { background: var(--panel); }
+#plan-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- the footer, and the pages with a lot of text ---------- */
 
@@ -199,6 +256,36 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 .paper li { margin-top: 0.3rem; }
 .paper :is(p, li) a { color: var(--orange-text); }
 :is(footer, .paper) a:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; border-radius: 0.3rem; }
+
+/* ---------- the logo while the page loads ---------- */
+
+/* The disk pops up, the ring draws itself, and the stem drops in. Then the ring opens, turns and closes again,
+   and the stem gives it a push each time, until the page is ready. */
+[data-page="loading"] header { visibility: hidden; } /* only the logo */
+#loading svg { width: 5.5rem; overflow: visible; fill: none; stroke: #fff; stroke-width: 7; stroke-linecap: round; }
+#loading .disk { fill: #f05a00; stroke: none; transform-origin: 32px 32px; animation: logo-pop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) backwards, logo-breathe 1.8s 0.8s ease-in-out infinite; }
+#loading .ring { stroke-dasharray: 100 100; transform-origin: 29px 34px; animation: logo-draw 0.5s 0.15s cubic-bezier(0.5, 0, 0.2, 1) backwards, logo-turn 1.8s 0.8s infinite, logo-open 1.8s 0.8s infinite; }
+#loading .stem { transform-origin: 42px 47px; animation: logo-drop 0.4s 0.4s cubic-bezier(0.3, 1.5, 0.5, 1) backwards, logo-push 1.8s 0.8s infinite; }
+@keyframes logo-pop { from { scale: 0.5; opacity: 0; } }
+@keyframes logo-draw { from { stroke-dasharray: 0 100; opacity: 0; } 1% { opacity: 1; } }
+@keyframes logo-drop { from { translate: 0 -9px; scale: 1 0.3; opacity: 0; } }
+@keyframes logo-breathe { 50% { scale: 1.05; } }
+@keyframes logo-turn {
+  0%, 12% { rotate: 0deg; animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); }
+  90%, 100% { rotate: 720deg; }
+}
+@keyframes logo-open {
+  0%, 12%, 88%, 100% { stroke-dasharray: 100 100; animation-timing-function: ease-in-out; }
+  46% { stroke-dasharray: 26 100; animation-timing-function: ease-in-out; }
+}
+@keyframes logo-push {
+  0% { scale: 1; translate: 0; animation-timing-function: ease-out; }
+  12% { scale: 1.06 0.72; translate: 0; animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  30% { scale: 0.96 1.1; translate: 0 -3px; animation-timing-function: ease-in-out; }
+  46% { scale: 1; translate: 0; }
+  100% { scale: 1; translate: 0; }
+}
+@media (prefers-reduced-motion: reduce) { #loading :is(.disk, .ring, .stem) { animation: none; } }
 
 /* ---------- the first page, before you log in ---------- */
 
@@ -243,10 +330,9 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 #show-knock { align-self: center; max-width: 100%; padding: 0.45rem; background: var(--soft); }
 #show-knock .avatar { width: 2.75rem; height: 2.75rem; }
 #show-knock .circle { --size: 2.4rem; margin-left: 0.4rem; cursor: auto; pointer-events: none; }
-#also { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem clamp(0.9rem, 1.5vw, 1.8rem); padding: 0; list-style: none; }
+#also { display: grid; grid-template-columns: repeat(4, auto); flex-wrap: wrap; justify-content: center; gap: 0.7rem 2rem; padding: 0; list-style: none; }
 #also li { display: flex; align-items: center; gap: 0.5rem; }
 #features > .quiet { max-width: 34rem; text-wrap: balance; }
-@media (max-width: 74rem) { #also { display: grid; grid-template-columns: repeat(4, auto); gap: 0.7rem 2rem; } }
 @media (max-width: 56rem) {
   #cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #cards article:last-child { grid-column: 1 / -1; }

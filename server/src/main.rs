@@ -99,6 +99,7 @@ async fn main() {
         .route("/ws", get(connect))
         .route("/settings.json", get(settings))
         .route("/recording-key", post(recording_key))
+        .route("/link", post(new_link))
         .route("/summary", post(summary).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT + 1000)))
         .route("/translate", post(translate).layer(DefaultBodyLimit::max(10_000)))
         .route_service("/privacy", ServeFile::new(format!("{web}/privacy.html")))
@@ -142,7 +143,7 @@ fn own_ip() -> Option<IpAddr> {
 }
 
 async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
-    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.can_sum_up(), "translations": app.ai.can_translate() }))
+    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.can_sum_up(), "translations": app.ai.can_translate(), "schedule": app.recording_secret.is_some() }))
 }
 
 /// Recordings stay in the browser, locked with this key. We give it only to the account that made them, so nobody
@@ -161,6 +162,13 @@ async fn who_asks(app: &App, headers: &HeaderMap) -> Result<String, StatusCode> 
     }
     let token = text(header::AUTHORIZATION).strip_prefix("Bearer ").unwrap_or_default();
     check(app, token, origin).await.ok_or(StatusCode::UNAUTHORIZED)
+}
+
+/// A link for a call later. We save nothing, as the link itself says whose it is.
+async fn new_link(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<String, StatusCode> {
+    app.recording_secret.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    let user = who_asks(&app, &headers).await?;
+    Ok(app.rooms.lock().unwrap().new_code(&user))
 }
 
 /// Someone pressed the button to sum up a recorded call. The body is its transcript.

@@ -83,6 +83,9 @@
   <symbol id="i-behind" viewBox="0 0 24 24"><path d="M12 9v12M7 16l5 5 5-5M4 4h16"/></symbol>
   <symbol id="i-page" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9ZM13 3v6h6M12 12v6M9 15h6"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9ZM19 3v4M17 5h4M19 17v4M17 19h4"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-work" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 7.5V6a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v1.5M3 13h18"/></symbol>
+  <symbol id="i-microsoft" viewBox="0 0 24 24"><g stroke="none"><path fill="#F25022" d="M3 3h8.5v8.5H3z"/><path fill="#7FBA00" d="M12.5 3H21v8.5h-8.5z"/><path fill="#00A4EF" d="M3 12.5h8.5V21H3z"/><path fill="#FFB900" d="M12.5 12.5H21V21h-8.5z"/></g></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
@@ -105,7 +108,10 @@
   </section>
 </header>
 
-<main class="page" id="loading" aria-busy="true"><img src="/icon.svg" alt="" width="72"></main>
+<!-- The logo from icon.svg, in parts that move -->
+<main class="page" id="loading" aria-busy="true" aria-label="Loading">
+  <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="disk" cx="32" cy="32" r="32"/><circle class="ring" cx="29" cy="34" r="10" pathLength="100"/><path class="stem" d="M42 21v26"/></svg>
+</main>
 
 <main class="page" id="login">
   <div id="welcome">
@@ -127,6 +133,7 @@
       <li><svg aria-hidden="true"><use href="#i-wave"/></svg>Noise cancellation</li>
       <li><svg aria-hidden="true"><use href="#i-float"/></svg>Picture in picture</li>
       <li><svg aria-hidden="true"><use href="#i-smile"/></svg>Reactions</li>
+      <li><svg aria-hidden="true"><use href="#i-calendar"/></svg>Scheduling</li>
       <li><svg aria-hidden="true"><use href="#i-moon"/></svg>Dark mode</li>
     </ul>
     <p class="quiet">Captions, recording, screen sharing and picture in picture need a computer.</p>
@@ -210,8 +217,10 @@
 <main class="page" id="home">
   <h1>Start a call, <br><em>send the link.</em></h1>
   <p class="lead">You decide who comes in. <span class="locked"><svg aria-hidden="true"><use href="#i-lock"/></svg>Calls are end-to-end encrypted.</span></p>
-  <button class="circle huge main" id="start" aria-label="Start a call"><svg><use href="#i-video"/></svg></button>
-  <span class="caption">Start a call</span>
+  <div id="ways">
+    <div><button class="circle huge main" id="start" aria-label="Start a call"><svg><use href="#i-video"/></svg></button><span class="caption">Start a call</span></div>
+    <div id="later" hidden><button class="circle huge" id="schedule-call" aria-label="Schedule a call"><svg><use href="#i-calendar"/></svg></button><span class="caption">Schedule a call</span></div>
+  </div>
   <p class="message" role="alert"></p>
 
   <form class="pill" id="by-id" novalidate>
@@ -227,11 +236,41 @@
     <div class="row">
       <h2>Recent Calls</h2>
       <button class="circle tint tiny" id="open-find" aria-label="Search your calls"><svg><use href="#i-search"/></svg></button>
+      <button class="circle tint tiny" id="clear-calls" aria-label="Delete this list" hidden><svg><use href="#i-delete"/></svg></button>
+      <div class="pill" id="clear-ask" hidden><span>Delete the list? Recordings stay.</span>
+        <button class="circle tiny" id="keep-calls" aria-label="Keep the list"><svg><use href="#i-close"/></svg></button>
+        <button class="circle tiny stop" id="clear-now" aria-label="Delete the list for good"><svg><use href="#i-check"/></svg></button>
+      </div>
       <label class="link" id="view-all">View all <button class="circle tint tiny" aria-label="View all"><svg><use href="#i-arrow"/></svg></button></label>
     </div>
     <ul id="calls"></ul>
     <p class="quiet" id="nothing" role="status" hidden>No calls found.</p>
   </section>
+</main>
+
+<main class="page" id="schedule">
+  <div class="row">
+    <button class="circle small" id="schedule-back" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+    <h2>Schedule a call</h2>
+  </div>
+  <form id="plan" novalidate>
+    <label class="wide">Title <input id="plan-title" placeholder="Video call" maxlength="100" autocomplete="off"></label>
+    <label>Day <input class="choice" id="plan-day" data-name="Day" readonly role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker"></label>
+    <label>Time <input class="choice" id="plan-time" data-name="Time" readonly role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker"></label>
+    <label class="wide">Length <input class="choice" id="plan-length" data-name="Length" readonly role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker"></label>
+    <div id="picker" role="dialog" hidden></div>
+  </form>
+  <p id="plan-when" role="status"></p>
+  <p class="quiet">Add it to your calendar to invite people</p>
+  <div id="calendars">
+    <div><a class="circle" id="to-google" role="link" target="_blank" rel="noopener noreferrer" aria-label="Google Calendar"><svg><use href="#i-google"/></svg></a><span class="caption">Google</span></div>
+    <div><a class="circle" id="to-outlook" role="link" target="_blank" rel="noopener noreferrer" aria-label="Outlook"><svg><use href="#i-microsoft"/></svg></a><span class="caption">Outlook</span></div>
+    <div><a class="circle" id="to-work" role="link" target="_blank" rel="noopener noreferrer" aria-label="Outlook for work or school"><svg><use href="#i-work"/></svg></a><span class="caption">Outlook at work</span></div>
+    <div><button class="circle" id="to-file" aria-label="Apple Calendar and others, as a file"><svg><use href="#i-calendar"/></svg></button><span class="caption">Apple, others</span></div>
+  </div>
+  <div class="pill" id="plan-bar"><span id="plan-link"></span><button class="circle small" id="plan-copy" aria-label="Copy the link"><svg><use href="#i-copy"/></svg></button></div>
+  <p class="quiet">Only you can start it, so be there on time.</p>
+  <p class="message" role="alert"></p>
 </main>
 
 <main class="page" id="watch">

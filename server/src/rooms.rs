@@ -317,7 +317,8 @@ impl Rooms {
         code_of(&self.secret, &start, user) == code
     }
 
-    fn new_code(&self, user: &str) -> String {
+    /// A new link of this user. The call starts when they open it.
+    pub fn new_code(&self, user: &str) -> String {
         loop {
             let mut start = [0; RANDOM];
             rand::fill(&mut start).expect("No random numbers");
@@ -674,6 +675,12 @@ mod tests {
             assert!(rooms.enter(entry(&asha), code.clone(), How::Join).unwrap().is_some());
             assert_eq!(ravi.heard(), [inside(&["ASHA"])]); // now he can ask to join
         }
+        // A link that she made for later
+        let (mut rooms, later) = (Rooms::new("secret".into()), Rooms::new("secret".into()).new_code("asha"));
+        assert!(is_code(&later) && later != code);
+        assert!(rooms.enter(entry(&ravi), later.clone(), How::Join).unwrap().is_none());
+        assert!(rooms.enter(entry(&asha), later, How::Join).unwrap().is_some());
+
         // With another secret, it is not her link
         assert!(!Rooms::new("other".into()).is_maker("asha", &code));
     }

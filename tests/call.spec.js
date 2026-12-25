@@ -308,6 +308,63 @@ test("recent calls, and going to a call by its ID", async ({ context }) => {
   await videoMoves(main(ravi));
 });
 
+test("recent calls come back after a new login, and only for the same account", async ({ context }) => {
+  const [asha, link] = await start(context);
+  let ravi = await join(context, asha, link, "Ravi Das");
+  await button(ravi, "End call").click();
+  const row = (page) => page.locator("#calls li");
+  await expect(row(ravi)).toContainText("Asha Sen");
+  await button(ravi, "Your account").click();
+  await button(ravi, "Log out").click();
+  await expect(ravi.locator("#login")).toBeVisible();
+
+  // On the disk there are no names and no links
+  const disk = () => ravi.evaluate(() => JSON.stringify(localStorage));
+  expect(await disk()).toContain("recent ");
+  for (const word of ["Asha", "Ravi", link.slice(1)]) expect(await disk()).not.toContain(word);
+
+  // Someone else sees nothing, and what they do does not change the list
+  const lila = await open(context, "Lila Sen");
+  await expect(button(lila, "Start a call")).toBeVisible();
+  await lila.waitForTimeout(700);
+  await expect(lila.getByText("Recent Calls")).toBeHidden();
+  await lila.close();
+
+  // The same account sees it again, and the link still works
+  await button(ravi, "Continue with Google").click(); // the test logs in as Ravi Das
+  await expect(row(ravi)).toHaveCount(1);
+  await expect(row(ravi)).toContainText("Asha Sen");
+  ravi = await open(context, "Ravi Das");
+  await ravi.getByRole("button", { name: /^Join again/ }).click();
+  await videoMoves(main(ravi));
+  await button(ravi, "End call").click();
+  await expect(row(ravi)).toHaveCount(1);
+
+  // Deleting the list
+  await button(ravi, "Search your calls").click();
+  await button(ravi, "Delete this list").click();
+  await button(ravi, "Keep the list").click();
+  await expect(row(ravi)).toHaveCount(1);
+  await button(ravi, "Delete this list").click();
+  await button(ravi, "Delete the list for good").click();
+  await expect(ravi.getByText("Recent Calls")).toBeHidden();
+  await ravi.reload();
+  await expect(button(ravi, "Start a call")).toBeVisible();
+  await ravi.waitForTimeout(700);
+  await expect(ravi.getByText("Recent Calls")).toBeHidden();
+});
+
+test("recent calls from before there was a lock are kept, and locked", async ({ context }) => {
+  const page = await open(context, "Omar Ali");
+  await expect(button(page, "Start a call")).toBeVisible();
+  await page.evaluate(() => (localStorage.recent = JSON.stringify([{ id: "abc-defg-hij", names: ["Mina Roy"], at: Date.now() }])));
+  await page.reload();
+  await expect(page.locator("#calls li")).toContainText("Mina Roy");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/Mina|abc-defg/);
+  await page.reload();
+  await expect(page.locator("#calls li")).toContainText("Mina Roy");
+});
+
 test("a full call", async ({ context }) => {
   await context.routeWebSocket("**/ws", (page) => page.onMessage((message) => {
     if (JSON.parse(message).type === "watch") {
@@ -1172,8 +1229,9 @@ test("a recording is found by what was said, and only its own account can open i
 
   // Another account in the same browser sees nothing, and cannot open it with its own key
   const omar = await open(context, "Omar Ali");
-  await button(omar, "Search your calls").click();
-  await expect(omar.locator("#calls li")).toHaveCount(1); // the call itself is still in the list of this browser
+  await expect(button(omar, "Start a call")).toBeVisible();
+  await omar.waitForTimeout(700);
+  await expect(omar.getByText("Recent Calls")).toBeHidden(); // not even that there was a call
   await expect(omar.getByRole("button", { name: /^Watch the recording/ })).toHaveCount(0);
   const stolen = await omar.evaluate(async () => {
     const recordings = await import("/recordings.js");
@@ -1826,8 +1884,9 @@ test("captions in another language send only what the others say, and everyone s
   const line = asha.locator("#subtitles p", { hasText: "Lila Sen" });
   await expect(line.locator(".translated")).toContainText("<b>\u0928\u092e\u0938\u094d\u0924\u0947</b>", { timeout: 40_000 }); // only text
   await expect(line).toContainText(/screen|budget/i);
+  // The captions may start in the middle of a sentence, and then the first piece is only its end.
+  await expect.poll(() => sent.map(({ text }) => text).join(" "), { timeout: 20_000 }).toMatch(/screen|budget/i);
   expect(sent.every(({ to }) => to === "hi")).toBe(true);
-  expect(sent.map(({ text }) => text).join(" ")).toMatch(/screen|budget/i);
   expect(JSON.stringify(sent)).not.toMatch(/Lila|Nora/);
 
   // When the service is broken, the captions go on
@@ -1843,4 +1902,143 @@ test("captions in another language send only what the others say, and everyone s
   // Another website cannot use it
   const reply = await fetch("http://localhost:5174/translate", { method: "POST", headers: { origin: "https://example.com", "content-type": "application/json" }, body: '{"to":"hi","text":"Hello"}' });
   expect(reply.status).toBe(403);
+});
+
+// ---------- a call for later ----------
+
+test("schedule a call, put it in a calendar, and only you can start it", async ({ context }) => {
+  await context.grantPermissions(["camera", "microphone", "clipboard-read", "clipboard-write"]);
+  const asha = await open(context, "Asha Sen");
+  await asha.clock.setFixedTime(new Date("2030-12-30T10:20:00"));
+  await button(asha, "Schedule a call").click();
+  await expect(asha.locator("#plan-when")).toHaveText("Mon, Dec 30, 11:00 AM to 11:30 AM");
+  await asha.getByLabel("Title").fill("Plans & prices, part 1; বাংলা");
+  await asha.locator("#plan-day").click();
+  await button(asha, "Next month").click();
+  await button(asha, "Friday, January 31, 2031").click();
+  await expect(asha.getByRole("dialog")).toBeHidden();
+  await asha.locator("#plan-time").click();
+  for (const name of ["PM", "11 o'clock", "45 minutes"]) await asha.getByRole("dialog").getByRole("button", { name, exact: true }).click();
+  await button(asha, "Done").click();
+  await asha.locator("#plan-length").click();
+  await button(asha, "1 hour").click();
+  await expect(asha.locator("#plan-when")).toHaveText("Fri, Jan 31, 2031, 11:45 PM to 12:45 AM");
+  await button(asha, "Copy the link").click();
+  const link = await asha.evaluate(() => navigator.clipboard.readText());
+  expect(link).toMatch(/^http:\/\/localhost:5174\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+
+  const [from, to] = await asha.evaluate(() => ["2031-01-31T23:45", "2031-02-01T00:45"].map((at) => new Date(at).toISOString()));
+  const short = (at) => at.replace(/[-:]|\.000/g, "");
+  const where = async (name) => new URL(await asha.getByRole("link", { name, exact: true }).getAttribute("href"));
+  const google = await where("Google Calendar");
+  expect(google.origin + google.pathname).toBe("https://calendar.google.com/calendar/render");
+  expect(Object.fromEntries(google.searchParams)).toEqual({
+    action: "TEMPLATE", text: "Plans & prices, part 1; বাংলা", dates: `${short(from)}/${short(to)}`, details: `Join the video call: ${link}`, location: link,
+  });
+  for (const [name, host] of [["Outlook", "outlook.live.com"], ["Outlook for work or school", "outlook.office.com"]]) {
+    const outlook = await where(name);
+    expect(outlook.host).toBe(host);
+    expect(outlook.search).not.toContain("+");
+    expect(Object.fromEntries(outlook.searchParams)).toMatchObject({ subject: "Plans & prices, part 1; বাংলা", startdt: from, enddt: to, location: link });
+  }
+
+  const [saved] = await Promise.all([asha.waitForEvent("download"), button(asha, "Apple Calendar and others, as a file").click()]);
+  expect(saved.suggestedFilename()).toBe("alap-call.ics");
+  const file = readFileSync(await saved.path(), "utf8");
+  expect(file.split("\r\n").every((line) => Buffer.byteLength(line) <= 75 && !line.includes("\n"))).toBe(true);
+  const lines = file.replaceAll("\r\n ", "").split("\r\n");
+  for (const line of ["BEGIN:VEVENT", `DTSTART:${short(from)}`, `DTEND:${short(to)}`, "SUMMARY:Plans & prices\\, part 1\\; বাংলা", `URL:${link}`, "TRIGGER:-PT10M", "END:VCALENDAR"]) expect(lines).toContain(line);
+
+  // Later, the others wait until she is there
+  const path = new URL(link).pathname;
+  const ravi = await open(context, "Ravi Das", path);
+  await expect(heading(ravi, "Nobody is here yet")).toBeVisible();
+  await expect(button(ravi, "Join the call")).toBeDisabled();
+  const again = await open(context, "Asha Sen", path);
+  await button(again, "Join the call").click();
+  await expect(again.getByText("Waiting for someone to join")).toBeVisible();
+  await expect(heading(ravi, "Join Asha Sen?")).toBeVisible();
+  await expect(button(ravi, "Join the call")).toBeEnabled();
+});
+
+test("a time that is over cannot be scheduled, and each call gets its own link", async ({ context }) => {
+  const asha = await open(context, "Asha Sen");
+  await asha.clock.setFixedTime(new Date("2030-12-30T10:20:00"));
+  const google = asha.locator("#to-google");
+  const schedule = async () => {
+    await button(asha, "Schedule a call").click();
+    await expect(google).toHaveAttribute("href", /^https/); // the next full hour is chosen already
+    return asha.locator("#plan-link").textContent();
+  };
+  const first = await schedule();
+  await asha.locator("#plan-time").click();
+  await button(asha, "1 o'clock").click();
+  await button(asha, "AM").click();
+  await button(asha, "Done").click();
+  await expect(asha.getByText("This time is already over.")).toBeVisible();
+  await expect(google).not.toHaveAttribute("href");
+  await expect(button(asha, "Apple Calendar and others, as a file")).toBeDisabled();
+  await button(asha, "Back").click();
+  await expect(heading(asha, /Start a call/)).toBeVisible();
+  expect(await schedule()).not.toBe(first);
+
+  // Without the server there is no link, and nothing can be pressed
+  await button(asha, "Back").click();
+  await context.route("**/link", (route) => route.fulfill({ status: 500 }));
+  await button(asha, "Schedule a call").click();
+  await expect(asha.locator("#schedule .message")).toHaveText("Could not make a link. Please try again.");
+  await expect(google).not.toHaveAttribute("href");
+  await expect(button(asha, "Copy the link")).toBeDisabled();
+
+  // Others cannot use our server for this
+  const ask = (headers) => context.request.post("/link", { headers });
+  expect((await ask({})).status()).toBe(403);
+  expect((await ask({ origin: "https://evil.com", authorization: "Bearer x" })).status()).toBe(403);
+});
+
+test("choose a day with the keyboard, but never one that is over", async ({ context }) => {
+  const asha = await open(context, "Asha Sen");
+  await asha.clock.setFixedTime(new Date("2031-01-30T10:20:00"));
+  await button(asha, "Schedule a call").click();
+  const day = asha.locator("#plan-day");
+  const picker = asha.getByRole("dialog", { name: "Day" });
+  const focused = () => asha.evaluate(() => document.activeElement.getAttribute("aria-label"));
+  await day.press("Enter");
+  await expect(picker).toBeVisible();
+  await expect(button(asha, "Wednesday, January 29, 2031")).toBeDisabled();
+  await expect(button(asha, "Month before")).toBeDisabled();
+  await asha.keyboard.press("ArrowUp");
+  expect(await focused()).toBe("Thursday, January 30, 2031"); // today is the first
+  await asha.keyboard.press("PageDown");
+  expect(await focused()).toBe("Friday, February 28, 2031"); // February has no 30
+  await asha.keyboard.press("ArrowRight");
+  expect(await focused()).toBe("Saturday, March 1, 2031");
+  await asha.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(day).toBeFocused();
+  await expect(day).toHaveValue("Thu, Jan 30");
+  await day.press("Enter");
+  await asha.keyboard.press("ArrowDown");
+  await asha.keyboard.press("Enter");
+  await expect(day).toHaveValue("Thu, Feb 6");
+
+  // A click beside it closes it, and only one is open
+  await day.click();
+  await asha.locator("#plan-time").click();
+  await expect(asha.getByRole("dialog")).toHaveCount(1);
+  await asha.locator("#plan-title").click();
+  await expect(asha.getByRole("dialog")).toHaveCount(0);
+
+  // Nothing is cut off on the smallest phone
+  await asha.setViewportSize({ width: 320, height: 568 });
+  for (const id of ["#plan-day", "#plan-time", "#plan-length"]) {
+    await asha.locator(id).click();
+    expect(await asha.locator("#picker").evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    const shapes = await asha.locator("#picker button").evaluateAll((all) => all.map((b) => {
+      const { width, height } = b.getBoundingClientRect();
+      return getComputedStyle(b).borderRadius === "50%" && Math.abs(width - height) < 0.1; // a circle, like all buttons
+    }));
+    expect(shapes.length > 5 && shapes.every(Boolean)).toBe(true);
+    await asha.keyboard.press("Escape");
+  }
 });

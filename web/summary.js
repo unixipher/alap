@@ -31,6 +31,7 @@ export function hideNames(lines, others = []) {
 
 let known;
 // "summaries" and "translations" each have their own AI service. Without a key for it, the server cannot do that one.
+// "schedule" needs the secret of the server, as links without it work only until the server starts again.
 export const available = (what = "summaries") => (known ??= fetch("/settings.json").then((reply) => reply.json())
   .catch(() => { known = null; return {}; })).then((settings) => Boolean(settings[what]));
 

@@ -13,9 +13,10 @@ import * as sound from "./sound.js";
 import * as watch from "./watch.js";
 import { Recorder, canRecord } from "./record.js";
 import * as recordings from "./recordings.js";
-import { available as hasAi } from "./summary.js";
+import { available as can } from "./summary.js";
 import { LANGUAGES, translate } from "./translate.js";
 import * as rooms from "./rooms.js";
+import * as schedule from "./schedule.js";
 
 let small = null; // the small window, when the call is in it
 const $ = (id) => document.getElementById(id) ?? small?.document.getElementById(id);
@@ -117,7 +118,7 @@ $("to-cards").onclick = () => {
 };
 for (const id of ["google", "google-too"]) whenPressed($(id), () => { say(""); return account.login(); }, explain);
 whenPressed($("logout"), () => {
-  localStorage.removeItem("recent");
+  localStorage.removeItem("recent"); // only what is not locked
   return account.logout();
 });
 
@@ -159,6 +160,14 @@ function goHome() {
   show("home");
 }
 
+can("schedule").then((yes) => ($("later").hidden = !yes));
+whenPressed($("schedule-call"), () => {
+  say("");
+  show("schedule");
+  schedule.open().catch(explain); // you can fill in the rest meanwhile
+}, explain);
+$("schedule-back").onclick = () => { say(""); goHome(); };
+
 addEventListener("popstate", () => me && !call && openFirstPage());
 
 // A call ID is the last part of a link. The whole link works too.
@@ -174,28 +183,32 @@ $("by-id").onsubmit = (event) => {
 
 // ---------- recent calls ----------
 //
-// They are saved only in this browser: [{ id, names, at }]. Recordings are saved separately, see recordings.js.
+// They are saved only in this browser, locked for each account: [{ id, names, at }]. See recordings.js.
 
 const FEW = 3;
 const HALF_DAY = 12 * 3600_000; // a call with the same link after this long is another call
 let allCalls = false;
+let recent = []; // the recent calls of this account
+let clearing = false; // we ask if they want to delete the list
 let recorded = []; // the recordings of this account
 let shown = 0;
 
-function recentCalls() {
-  try {
-    return JSON.parse(localStorage.recent) ?? [];
-  } catch {
-    return [];
-  }
+function withCall(calls, id, names) {
+  const old = calls.find((past) => past.id === id && Date.now() - past.at < HALF_DAY);
+  const everyone = [...new Set([...(old?.names ?? []), ...names])];
+  const others = calls.filter((past) => past.id !== id);
+  return [{ id, names: everyone, at: old?.at ?? Date.now() }, ...others].slice(0, 20);
 }
 
-function remember(id, names) {
-  const old = recentCalls().find((past) => past.id === id && Date.now() - past.at < HALF_DAY);
-  const everyone = [...new Set([...(old?.names ?? []), ...names])];
-  const others = recentCalls().filter((past) => past !== old && past.id !== id);
-  localStorage.recent = JSON.stringify([{ id, names: everyone, at: old?.at ?? Date.now() }, ...others].slice(0, 20));
+function changeRecent(work = (calls) => calls) {
+  recent = work(recent);
+  recordings.changeRecent(work).then((calls) => {
+    if (!calls) return;
+    recent = calls;
+    if (document.body.dataset.page === "home") drawRecent();
+  }).catch((error) => console.warn("Recent calls:", error));
 }
+const remember = (id, names) => changeRecent((calls) => withCall(calls, id, names));
 
 const dayOf = (at) => {
   const day = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -205,7 +218,7 @@ const dayOf = (at) => {
 // Calls and recordings in one list. A call that was recorded is there once, and more recordings of it have their own line.
 function pastCalls() {
   const left = [...recorded];
-  const calls = recentCalls().map((past) => {
+  const calls = recent.map((past) => {
     const n = left.findLastIndex(({ room, at }) => room === past.id && at >= past.at - 60_000 && at - past.at < HALF_DAY);
     return { ...past, recording: n < 0 ? null : left.splice(n, 1)[0] };
   });
@@ -240,6 +253,8 @@ function drawRecent() {
   $("home").classList.toggle("all", allCalls);
   $("finder").hidden = !allCalls;
   $("open-find").hidden = allCalls;
+  $("clear-calls").hidden = !allCalls || clearing || !recent.length;
+  $("clear-ask").hidden = !clearing;
   $("nothing").hidden = calls.length > 0;
   $("calls").replaceChildren(...calls.map(({ id, names, at, recording, line }) => {
     const row = $("past-call").content.cloneNode(true).firstElementChild;
@@ -277,8 +292,21 @@ function fitRecent() {
 addEventListener("resize", fitRecent);
 document.fonts?.ready.then(fitRecent);
 
+function askToClear(yes) {
+  clearing = yes;
+  drawRecent();
+}
+$("clear-calls").onclick = () => { askToClear(true); $("keep-calls").focus(); };
+$("keep-calls").onclick = () => { askToClear(false); $("clear-calls").focus(); };
+$("clear-now").onclick = () => {
+  recent = [];
+  recordings.clearRecent();
+  showAll(false);
+};
+
 function showAll(yes) {
   allCalls = yes;
+  clearing = false;
   $("find").value = "";
   drawRecent();
 }
@@ -297,7 +325,9 @@ async function unlockRecordings() {
   const mine = me;
   try {
     mayRecord = false;
-    mayRecord = (await recordings.unlock()) && canRecord && !isMobile;
+    const unlocked = recordings.unlock();
+    changeRecent(); // reads them
+    mayRecord = (await unlocked) && canRecord && !isMobile;
     await loadRecordings();
   } catch (error) {
     console.warn("Recordings:", error);
@@ -315,6 +345,8 @@ async function loadRecordings() {
 
 function lockRecordings() {
   recordings.forget();
+  recent = [];
+  clearing = false;
   recorded = [];
   mayRecord = false;
   watch.close();
@@ -1085,7 +1117,7 @@ $("translate").onclick = () => {
   $("languages").focus({ preventScroll: true });
   $("translate-box").scrollIntoView({ block: "nearest" });
 };
-if (canCaption) hasAi("translations").then((yes) => ($("translate-option").hidden = !yes));
+if (canCaption) can("translations").then((yes) => ($("translate-option").hidden = !yes));
 
 $("captions").onclick = () => {
   captionsForRecording = false; // now it is your own choice
@@ -1626,7 +1658,7 @@ account.onUser((user) => {
   if (!me) {
     leave();
     $("features").hidden = Boolean(roomInLink()); // someone who was invited only wants to join
-    hasAi().then((yes) => ($("show-ai").hidden = $("show-summary").hidden = !yes));
+    can("summaries").then((yes) => ($("show-ai").hidden = $("show-summary").hidden = !yes));
     $("login-text").textContent = roomInLink()
       ? "You are invited to a video call. Log in to join."
       : "Start a call, send the link, and talk. Nothing to install.";

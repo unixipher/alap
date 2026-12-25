@@ -47,8 +47,9 @@ It must pass on WebSockets and keep the `Host` header.
 - Background blur is off until you choose low, medium or high in the smiley menu. It happens on your device, needs about 80 MB more memory while it is on, and frees it when you turn it off. `web/blur/` has what finds you in the picture, made by Google (Apache License 2.0). Browsers that cannot do it do not show it.
 - Screen sharing and picture in picture are only for computers, as browsers on phones and tablets do not have them.
 - Dark mode follows your device until you choose in your account at the top right, or in the smiley menu during a call.
+- You can schedule a call. Alap makes the link and opens a new event in Google Calendar or Outlook with everything filled in, or saves a file for Apple Calendar and all others. You invite people there. The server saves nothing about it, and Alap cannot see your calendar. Only you can start the call, so the others wait until you open the link.
 - A link belongs to the person who made it, and works as often as they want. Nobody else can start a call with it. After everyone has left, the people who were inside can still come back for two minutes. We do not save who made which link: half of its letters are calculated from the account and `RECORDING_SECRET`.
-- Recent calls are saved only in the browser.
+- The last 20 calls are saved only in the browser, locked with the same key as recordings. So they stay after you log out, and only your account can read them. You can delete the list when you open the search of your calls. Without `RECORDING_SECRET`, they are not locked, and logging out deletes them.
 - `web/privacy.html` and `web/terms.html` are the privacy policy and the terms of alap.sixsevenlabs.in. If you run Alap yourself, write your own. When you change what Alap saves or sends, change them too.
 - One person can try at most 30 links in a minute, so guessing a code takes very long.
 
