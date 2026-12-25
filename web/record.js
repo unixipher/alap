@@ -24,7 +24,8 @@ export const canRecord = "MediaRecorder" in window && "indexedDB" in window && "
   && Boolean(typeToUse());
 
 export class Recorder {
-  // `people()` gives who is there now: [{ name, video, isScreen }], without a video when it is off.
+  // `people()` gives who is there now: [{ name, video, isScreen, notes }], without a video when it is off.
+  // A whiteboard comes as a canvas. `notes` is a canvas with what was drawn on a screen.
   // `broken()` is called when it cannot go on.
   constructor({ room, names, people, broken }) {
     this.people = people;
@@ -137,7 +138,7 @@ export class Recorder {
     });
   }
 
-  drawOne({ name, video, isScreen }, x, y, width, height) {
+  drawOne({ name, video, isScreen, notes }, x, y, width, height) {
     const { pen } = this;
     pen.save();
     pen.beginPath();
@@ -146,12 +147,12 @@ export class Recorder {
     pen.fillStyle = "#283034";
     pen.fillRect(x, y, width, height);
     pen.textBaseline = "middle";
-    const { videoWidth, videoHeight } = video ?? {};
-    if (videoWidth && video.readyState >= 2) {
+    const [videoWidth, videoHeight] = [video?.videoWidth ?? video?.width, video?.videoHeight ?? video?.height];
+    if (videoWidth && (video.readyState ?? 2) >= 2) {
       // A screen is always whole. A face fills its place.
       const size = (isScreen ? Math.min : Math.max)(width / videoWidth, height / videoHeight);
       const [w, h] = [videoWidth * size, videoHeight * size];
-      pen.drawImage(video, x + (width - w) / 2, y + (height - h) / 2, w, h);
+      for (const picture of [video, notes]) if (picture) pen.drawImage(picture, x + (width - w) / 2, y + (height - h) / 2, w, h);
     } else {
       const round = Math.min(width, height) / 5;
       pen.fillStyle = `hsl(${hueOf(name)} 62% 45%)`;

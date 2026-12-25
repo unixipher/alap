@@ -60,6 +60,26 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a9 9 0 1 0 11 11Z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><path d="M3 4h18M5 4v12h14V4M12 16v3M8 21l4-2 4 2M8.5 12c1.5-4 3 0 4-2s2-1 3-2"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><path d="m5 3 14 8-6 2-3 6Z"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9.5 5.5 12 3l2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 1-5L16 4a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3L9 19ZM14 6l4 4"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M9 20 3.6 14.6a2 2 0 0 1 0-2.8l7.8-7.8a2 2 0 0 1 2.8 0l5.8 5.8a2 2 0 0 1 0 2.8L12.6 20ZM8 8l8.5 8.5M9 20h12"/></symbol>
+  <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/></symbol>
+  <symbol id="i-diamond" viewBox="0 0 24 24"><path d="m12 3 9 9-9 9-9-9Z"/></symbol>
+  <symbol id="i-oval" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/></symbol>
+  <symbol id="i-long-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M10 5h9v9"/></symbol>
+  <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19 19 5"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></symbol>
+  <symbol id="i-laser" viewBox="0 0 24 24"><circle cx="8" cy="16" r="2.5"/><path d="m11 13 9-9M8 9.5V7M14.5 16H17M3.5 11.5 2 10M12.5 20.5 14 22M3.5 20.5 2 22"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12H8"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 4 5 5-5 5M21 9H10a6 6 0 0 0 0 12h6"/></symbol>
+  <symbol id="i-fill" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" fill-opacity="0.35"/></symbol>
+  <symbol id="i-dash" viewBox="0 0 24 24"><path d="M2 12h4M10 12h4M18 12h4"/></symbol>
+  <symbol id="i-front" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-behind" viewBox="0 0 24 24"><path d="M12 9v12M7 16l5 5 5-5M4 4h16"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
@@ -168,6 +188,59 @@
     <span class="badge"><svg><use href="#i-mic-off"/></svg></span>
   </section>
 
+  <section id="board" aria-label="Whiteboard" hidden></section>
+  <div id="board-tools" role="toolbar" aria-label="Drawing" hidden>
+    <div class="pill" id="board-row">
+      <button class="circle" data-tool="select" aria-label="Select (V)" title="Select (V)"><svg><use href="#i-select"/></svg></button>
+      <button class="circle" id="board-hand" data-tool="hand" aria-label="Move the board (H)" title="Move the board (H)"><svg><use href="#i-hand"/></svg></button>
+      <button class="circle" data-tool="pen" aria-label="Pen (P)" title="Pen (P)"><svg><use href="#i-pen"/></svg></button>
+      <button class="circle" data-tool="eraser" aria-label="Eraser (E)" title="Eraser (E)"><svg><use href="#i-eraser"/></svg></button>
+      <button class="circle" data-tool="rect" aria-label="Rectangle (R)" title="Rectangle (R)"><svg><use href="#i-rect"/></svg></button>
+      <button class="circle" data-tool="diamond" aria-label="Diamond (D)" title="Diamond (D)"><svg><use href="#i-diamond"/></svg></button>
+      <button class="circle" data-tool="oval" aria-label="Circle (O)" title="Circle (O)"><svg><use href="#i-oval"/></svg></button>
+      <button class="circle" data-tool="arrow" aria-label="Arrow (A)" title="Arrow (A)"><svg><use href="#i-long-arrow"/></svg></button>
+      <button class="circle" data-tool="line" aria-label="Line (L)" title="Line (L)"><svg><use href="#i-line"/></svg></button>
+      <button class="circle" data-tool="text" aria-label="Text (T)" title="Text (T)"><svg><use href="#i-text"/></svg></button>
+      <button class="circle" data-tool="laser" aria-label="Laser pointer (K)" title="Laser pointer (K)"><svg><use href="#i-laser"/></svg></button>
+      <button class="circle" id="board-color" aria-label="Color and line" title="Color and line"><i></i></button>
+      <button class="circle" id="board-undo" aria-label="Undo" title="Undo"><svg><use href="#i-undo"/></svg></button>
+      <button class="circle" id="board-redo" aria-label="Redo" title="Redo"><svg><use href="#i-redo"/></svg></button>
+      <button class="circle" id="board-close" aria-label="Close the drawing" title="Close the drawing"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div id="board-style" hidden>
+      <div>
+        <button class="circle" data-color="0" aria-label="Black" title="Black" style="--color: var(--text)"><i></i></button>
+        <button class="circle" data-color="1" aria-label="Red" title="Red" style="--color: #e03131"><i></i></button>
+        <button class="circle" data-color="2" aria-label="Orange" title="Orange" style="--color: #f05a00"><i></i></button>
+        <button class="circle" data-color="3" aria-label="Yellow" title="Yellow" style="--color: #f0a800"><i></i></button>
+        <button class="circle" data-color="4" aria-label="Green" title="Green" style="--color: #2f9e44"><i></i></button>
+        <button class="circle" data-color="5" aria-label="Blue" title="Blue" style="--color: #1c7ed6"><i></i></button>
+        <button class="circle" data-color="6" aria-label="Purple" title="Purple" style="--color: #9c36b5"><i></i></button>
+      </div>
+      <div>
+        <button class="circle" data-thick="0" aria-label="Thin" title="Thin"><i></i></button>
+        <button class="circle" data-thick="1" aria-label="Medium line" title="Medium line"><i></i></button>
+        <button class="circle" data-thick="2" aria-label="Thick" title="Thick"><i></i></button>
+        <button class="circle" id="board-fill" aria-label="Fill shapes" title="Fill shapes"><svg><use href="#i-fill"/></svg></button>
+        <button class="circle" id="board-dash" aria-label="Dashed line" title="Dashed line"><svg><use href="#i-dash"/></svg></button>
+        <button class="circle" id="board-save" aria-label="Save as a picture" title="Save as a picture"><svg><use href="#i-save"/></svg></button>
+        <button class="circle" id="board-clear" aria-label="Erase everything" title="Erase everything"><svg><use href="#i-delete"/></svg></button>
+      </div>
+    </div>
+    <div class="pill" id="board-chosen" hidden>
+      <button class="circle" id="board-copy" aria-label="Copy it" title="Copy it"><svg><use href="#i-copy"/></svg></button>
+      <button class="circle" id="board-front" aria-label="Bring to the front" title="Bring to the front"><svg><use href="#i-front"/></svg></button>
+      <button class="circle" id="board-behind" aria-label="Send to the back" title="Send to the back"><svg><use href="#i-behind"/></svg></button>
+      <button class="circle" id="board-delete" aria-label="Erase it" title="Erase it"><svg><use href="#i-delete"/></svg></button>
+    </div>
+    <div class="pill" id="board-zoom">
+      <button class="circle" id="board-out" aria-label="Smaller" title="Smaller"><svg><use href="#i-minus"/></svg></button>
+      <span id="board-percent"></span>
+      <button class="circle" id="board-in" aria-label="Bigger" title="Bigger"><svg><use href="#i-plus"/></svg></button>
+      <button class="circle" id="board-all" aria-label="Show everything" title="Show everything"><svg><use href="#i-whole"/></svg></button>
+    </div>
+  </div>
+
   <div class="middle" id="asking">
     <div class="panel">
       <h1>Asking to join</h1>
@@ -178,6 +251,7 @@
   <div class="top">
     <div class="pill" id="time"><span class="dot"></span><span id="clock"></span></div>
     <button class="circle" id="open-link" aria-label="Show the link"><svg><use href="#i-link"/></svg></button>
+    <button class="circle" id="draw" aria-label="Draw on the screen" title="Draw on the screen" hidden><svg><use href="#i-pen"/></svg></button>
     <div class="pill" id="recording" role="status" hidden><span class="dot"></span><span id="recording-by"></span><button class="circle small stop" id="stop-recording" aria-label="Stop recording"><svg><use href="#i-stop"/></svg></button></div>
     <div class="pill" id="sharing" hidden>Sharing your screen <button class="circle small stop" id="unshare" aria-label="Stop sharing"><svg><use href="#i-stop"/></svg></button></div>
   </div>
@@ -199,11 +273,13 @@
     <button class="circle" id="mic" aria-label="Mute"><svg><use href="#i-mic"/></svg></button>
     <button class="circle" id="camera" aria-label="Turn camera off"><svg><use href="#i-video"/></svg></button>
     <button class="circle" id="share" aria-label="Share your screen"><svg><use href="#i-screen"/></svg></button>
+    <button class="circle" id="open-board" aria-label="Whiteboard" title="Whiteboard" aria-pressed="false"><svg><use href="#i-board"/></svg></button>
     <button class="circle" id="open-chat" aria-label="Chat" aria-expanded="false" aria-controls="chat"><svg><use href="#i-chat"/></svg><span class="count" hidden></span></button>
     <button class="circle" id="more" aria-label="Reactions and more" aria-expanded="false" aria-controls="menu"><svg><use href="#i-smile"/></svg></button>
     <button class="circle stop" id="end" aria-label="End call"><svg><use href="#i-end"/></svg></button>
     <div id="menu" hidden>
       <div id="reactions"></div>
+      <label class="option" id="board-option">Whiteboard <button class="circle" id="menu-board" aria-label="Whiteboard"><svg><use href="#i-board"/></svg></button></label>
       <label class="option">Noise cancellation <button class="circle" id="quiet" aria-label="Noise cancellation"><svg><use href="#i-wave"/></svg></button></label>
       <label class="option" id="record-option" hidden>Record this call <button class="circle" id="record" aria-label="Record this call"><svg><use href="#i-record"/></svg></button></label>
       <label class="option" id="captions-option">Captions in English <button class="circle" id="captions" aria-label="Captions in English"><svg><use href="#i-captions"/></svg></button></label>

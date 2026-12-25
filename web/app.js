@@ -1,6 +1,7 @@
 // The pages. `show(page)` decides which one is visible.
 //
-// You start a call and get a link such as ourdomain.com/AbX4. Whoever opens it asks to join, and you let them in.
+// You start a call and get a link such as ourdomain.com/abc-defg-hij. Whoever opens it asks to join, and you let
+// them in. The link stays yours, so you can start a call with it again later, and nobody else can.
 
 import { canBlur } from "./blur.js";
 import { Call, openCamera, SLOTS } from "./call.js";
@@ -22,6 +23,7 @@ let call = null; // your camera and the connection
 let room = null; // the call you are in
 let stopWatching = null;
 let busy = false;
+let board = null; // the whiteboard, when somebody draws. See board.js
 
 // ---------- small helpers ----------
 
@@ -83,6 +85,7 @@ function drawTheme() {
   $("theme-name").textContent = isDark ? "Light mode" : "Dark mode";
   icon($("theme"), isDark ? "sun" : "moon", $("theme-name").textContent);
   $("dark").setAttribute("aria-pressed", isDark);
+  board?.draw();
 }
 $("theme").onclick = $("dark").onclick = () => {
   localStorage.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -111,37 +114,32 @@ whenPressed($("logout"), () => {
 
 // ---------- links ----------
 
-const roomInLink = () => location.pathname.match(/^\/([A-Za-z0-9]{4})$/)?.[1] ?? null;
+const isCode = (text) => /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(text);
+const roomInLink = () => (isCode(location.pathname.slice(1)) ? location.pathname.slice(1) : null);
 const forgetLink = () => history.replaceState(null, "", "/" + location.search);
-
-function generateRandomString(length = 4) {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  const bytes = crypto.getRandomValues(new Uint8Array(length));
-
-  return Array.from(bytes, b => chars[b % chars.length]).join("");
-}
 
 function openFirstPage() {
   stopWatching?.();
   stopWatching = null;
   const id = roomInLink();
   if (!id) return goHome();
-  // This tab made the link, and the page was loaded again.
-  const mine = sessionStorage.room === id;
-  $("join-title").textContent = mine ? "Continue your call?" : "Video call";
-  $("join-text").textContent = mine ? "Your link still works." : "One moment...";
-  $("enter").disabled = !mine;
+  // You were in this call, and the page was loaded again.
+  const wasInside = sessionStorage.room === id;
+  $("join-title").textContent = wasInside ? "Continue your call?" : "Video call";
+  $("join-text").textContent = wasInside ? "The link still works." : "One moment...";
+  $("enter").disabled = !wasInside;
   show("join");
-  if (mine) return;
-  stopWatching = rooms.watchRoom(id, me.name, (names, problem) => {
+  if (wasInside) return;
+  stopWatching = rooms.watchRoom(id, me.name, (names, problem, mine) => {
     if (call) return;
     const full = names.length > SLOTS;
-    $("enter").disabled = busy || !names.length || full;
-    $("join-title").textContent = names.length ? `Join ${list(names)}?` : "Nobody is here yet";
+    $("enter").disabled = busy || !(names.length || mine) || full;
+    $("join-title").textContent = names.length ? `Join ${list(names)}?` : mine ? "Start your call again?" : "Nobody is here yet";
     $("join-text").textContent = problem
       ?? (full ? "This call is full."
+        : mine ? (names.length ? "This is your link, so you can go in." : "This is your link. It works as often as you want.")
         : names.length ? "They will let you in."
-        : "Keep this page open. You can join when they start the call.");
+        : "Only the person who made this link can start the call. Keep this page open, and you can join when they do.");
   });
 }
 
@@ -157,8 +155,8 @@ addEventListener("popstate", () => me && !call && openFirstPage());
 // A call ID is the last part of a link. The whole link works too.
 $("by-id").onsubmit = (event) => {
   event.preventDefault();
-  const id = $("call-id").value.trim().match(/(?:^|\/)([A-Za-z0-9]{4})\/?$/)?.[1];
-  if (!id) return say("A call ID has 4 letters or numbers, such as AbX4.");
+  const id = $("call-id").value.trim().toLowerCase().match(/(?:^|\/)([a-z]{3})-?([a-z]{4})-?([a-z]{3})\/?$/)?.slice(1).join("-");
+  if (!id) return say("A call ID has 10 letters, such as abc-defg-hij.");
   say("");
   $("call-id").value = "";
   history.pushState(null, "", `/${id}${location.search}`);
@@ -247,7 +245,7 @@ function drawRecent() {
     play.hidden = !recording;
     play.setAttribute("aria-label", `Watch the recording: ${title}`);
     play.onclick = () => openRecording(recording, title, line);
-    again.parentElement.hidden = !id;
+    again.parentElement.hidden = !isCode(id); // links had four letters before
     again.setAttribute("aria-label", `Join again: ${title}`);
     whenPressed(again, () => enter(id, "back"), explain);
     return row;
@@ -331,49 +329,43 @@ const list = (names) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
 async function enter(id, how) {
   say("");
   const mine = await openCall(how === "join" ? $("join-title").textContent.replace(/^Join (.*)\?$/, "$1") : null);
-  for (let tries = 1; ; tries++) {
-    try {
-      const opened = await rooms.enterRoom(id, me.name, how, mine, {
-        wait: () => setState("asking"),
-        entered: () => entered(id),
-        knocks: drawKnocks,
-        answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
-        people: drawPeople,
-        code: (code) => $("code").replaceChildren(...code.split(" ").flatMap((part) => {
-          const group = document.createElement("span");
-          group.textContent = part;
-          return [group, " "]; // the space is for copying
-        })),
-        chat(from, message) {
-          stayAwake(); // shows the button with the number of new messages
-          chat.receive(from, message);
-        },
-        reaction: (slot, emoji) => drawReaction(slots[slot].element, emoji),
-        layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
-        out(reason) {
-          leave();
-          goHome();
-          say(reason);
-        },
-      });
-      if (mine.over) return opened.close();
-      room = opened;
-      return;
-    } catch (error) {
-      if (mine.over) return;
-      // Someone else may be using this code, so try another one.
-      if (error.refused && how === "new" && tries < 5) {
-        id = generateRandomString();
-        continue;
-      }
-      leave();
-      openFirstPage();
-      throw error;
-    }
+  try {
+    const opened = await rooms.enterRoom(id, me.name, how, mine, {
+      wait: () => setState("asking"),
+      entered,
+      knocks: drawKnocks,
+      answer: (sdp) => mine.accept(sdp).catch((error) => { console.error(error); mine.loseAfter(0); }),
+      people: drawPeople,
+      code: (code) => $("code").replaceChildren(...code.split(" ").flatMap((part) => {
+        const group = document.createElement("span");
+        group.textContent = part;
+        return [group, " "]; // the space is for copying
+      })),
+      chat(from, message) {
+        stayAwake(); // shows the button with the number of new messages
+        chat.receive(from, message);
+      },
+      draw: (from, message) => hearDrawing(from, message).catch((error) => console.warn(error)),
+      reaction: (slot, emoji) => drawReaction(slots[slot].element, emoji),
+      layers: (names) => mine.setLayers(names).catch((error) => console.warn(error)),
+      out(reason) {
+        leave();
+        goHome();
+        say(reason);
+      },
+    });
+    if (mine.over) return opened.close();
+    room = opened;
+  } catch (error) {
+    if (mine.over) return;
+    leave();
+    openFirstPage();
+    throw error;
   }
 }
 
 function entered(id) {
+  boardIsOld = true;
   sessionStorage.room = id;
   history.replaceState(null, "", `/${id}${location.search}`);
   $("link").textContent = `${location.host}/${id}`;
@@ -395,7 +387,7 @@ $("close-link").onclick = () => showLink(false);
 
 const link = () => location.origin + location.pathname;
 
-whenPressed($("start"), () => enter(generateRandomString(), "new"), explain);
+whenPressed($("start"), () => enter("", "new"), explain);
 whenPressed($("enter"), () => {
   const id = roomInLink();
   // Asking may take long, and the other buttons should work meanwhile.
@@ -514,12 +506,14 @@ function drawPeople(people, main) {
     }
     lastNames = [];
     drawRecording();
+    showBoard();
     // They may come back soon, such as when your own line broke. An empty call needs no recording.
     alone ??= setTimeout(stopRecording, 60_000);
     return;
   }
   clearTimeout(alone);
   alone = null;
+  const before = lastPeople;
   const change = changeOf(people);
   if (change) sound.play(change);
   lastNames = people.map(({ name }) => name);
@@ -533,20 +527,35 @@ function drawPeople(people, main) {
     showLink(false);
   }
   remember(roomInLink(), lastNames);
+  // What came last is what everyone looks at.
+  if (stage === "board" && people.some(({ id, picture }) => picture === "screen" && before.find((old) => old.id === id)?.picture !== "screen")) stage = "";
+  askForBoard();
+  drawCall();
+}
+
+// Everyone's place on the page
+function drawCall() {
+  const people = lastPeople;
+  if (!people.length) return;
+  const main = mainSlot;
   setState("talking");
   $("call").dataset.others = people.length;
   // From three people on, everyone gets the same size. A shared screen is big, with a strip of people below.
+  // The whiteboard is big too, and so is your own screen while you draw on it.
   const shared = people.some(({ slot, picture }) => slot === main && picture === "screen");
-  const view = people.length < 2 ? "one" : shared ? "strip" : "grid";
+  if (stage === "screen" && !shared && !call?.screen) stage = "";
+  const iAmBig = stage === "screen" && Boolean(call?.screen);
+  const nobodyIsBig = stage === "board" || iAmBig;
+  const view = nobodyIsBig ? "strip" : people.length < 2 ? "one" : shared ? "strip" : "grid";
   $("call").dataset.view = view;
   const count = people.length > 1 ? `${people.length + 1} people on the call` : "On the call";
-  if (view === "grid") setPerson(list(lastNames), count);
+  if (view === "grid" || nobodyIsBig) setPerson(list(lastNames), count);
   tiles = [];
   slots.forEach((slot, number) => {
     const person = people.find((person) => person.slot === number);
     slot.element.hidden = !person;
     const { classList } = slot.element;
-    const big = number === main && view !== "grid";
+    const big = number === main && view !== "grid" && !nobodyIsBig;
     classList.toggle("main", big);
     if (!person) return;
     const off = person.picture === "off" || person.paused;
@@ -571,9 +580,12 @@ function drawPeople(people, main) {
   // With three people, you are a small picture on the others. With more, you have a tile of your own.
   drawRecording();
   $("you").style.gridArea = "";
-  if (view === "strip") tiles.unshift($("you"));
+  $("you").classList.toggle("main", iAmBig);
+  if (iAmBig) $("you").style.gridArea = "";
+  else if (view === "strip") tiles.unshift($("you"));
   else if (tiles.length > 2) tiles.push($("you"));
   arrange();
+  showBoard();
   fillFloating();
 }
 
@@ -639,6 +651,7 @@ async function openCall(name) {
       room?.send({ type: "state", state: mine.state });
       feedSounds();
       drawButtons();
+      if (since) drawCall(); // you may share your screen now
     },
   }));
   chat.start((keys, message) => mine.lock.chat(keys, message, (to, data) => {
@@ -677,6 +690,12 @@ function leave() {
   }
   document.title = "Alap";
   chat.end();
+  stage = "";
+  boardAnswer = null;
+  $("you").classList.remove("main");
+  board?.hide();
+  board?.clear();
+  $("board").hidden = true;
   stopCaptions();
   clearInterval(clock);
   since = 0;
@@ -790,7 +809,10 @@ whenPressed($("flip"), () => {
   keepPicture();
   return softly(() => call.flipCamera());
 });
-whenPressed($("share"), () => call.startSharing());
+whenPressed($("share"), async () => {
+  await call.startSharing();
+  if (call?.screen && stage === "board") openStage(""); // everyone looks at the screen now
+});
 whenPressed($("unshare"), () => call.stopSharing());
 
 // ---------- reactions and more ----------
@@ -931,6 +953,97 @@ $("captions").onclick = () => {
 };
 $("captions-option").hidden = !canCaption;
 
+// ---------- the whiteboard, and drawing on a shared screen ----------
+//
+// board.js loads when someone draws for the first time. A new person asks one of the others what is on the board.
+
+let stage = ""; // "board" while you look at the whiteboard, "screen" while you draw on a shared screen
+let loadingBoard = null;
+let boardIsOld = false; // we just came, or came back
+let boardAnswer = null; // who should tell us what is on the board
+const notes = Object.assign(document.createElement("div"), { className: "notes" }); // lies on a shared screen
+const markOf = (publicKey) => publicKey.slice(4, 20); // whose screen it is, the same for everyone
+
+function loadBoard() {
+  loadingBoard ??= import("./board.js").then((loaded) => {
+    loaded.start(sendDrawing, showBoard);
+    return (board = loaded);
+  });
+  loadingBoard.catch(() => (loadingBoard = null));
+  return loadingBoard;
+}
+
+function sendDrawing(message, to) {
+  call?.lock.draw(message, (data) => room?.send({ type: "draw", to, data }));
+}
+
+function askForBoard() {
+  if (boardIsOld) {
+    boardIsOld = false;
+    boardAnswer = 0;
+    if (board && !board.isEmpty()) board.sendAll(); // what we drew while our line was broken
+  }
+  if (boardAnswer === null || lastPeople.some(({ id }) => id === boardAnswer)) return;
+  boardAnswer = lastPeople[0].id;
+  sendDrawing({ ask: true }, boardAnswer);
+}
+
+async function hearDrawing(from, message) {
+  const mine = call;
+  if (message.ask) {
+    board?.sendAll(from);
+    return sendDrawing({ answer: true, open: stage === "board" }, from);
+  }
+  if (message.answer) boardAnswer = null;
+  if (message.open) await openStage("board");
+  if (!message.e && !message.p && !message.c) return;
+  const loaded = await loadBoard();
+  if (call !== mine) return;
+  loaded.receive(from, lastPeople.find(({ id }) => id === from)?.name ?? "", message);
+}
+
+async function openStage(next) {
+  const mine = call;
+  if (next) await loadBoard();
+  if (!call || call !== mine) return;
+  stage = next;
+  drawCall();
+}
+
+// Puts the drawing where it belongs: the whiteboard, or the screen that someone shares.
+function showBoard() {
+  const sharing = lastPeople.filter(({ picture }) => picture === "screen");
+  const big = sharing.find(({ slot }) => slot === mainSlot);
+  const myMark = call?.screen ? markOf(call.lock.publicKey) : null;
+  $("board").hidden = !since || stage !== "board";
+  $("call").classList.toggle("drawing", Boolean(since && stage));
+  $("draw").hidden = !since || Boolean(stage) || !(big || myMark);
+  for (const name of ["open-board", "menu-board"]) $(name).setAttribute("aria-pressed", stage === "board");
+  if (!board) return;
+  board.keepScreens([...sharing.map(({ key }) => markOf(key)), ...(myMark ? [myMark] : [])]);
+  if (!since) return board.hide();
+  if (stage === "board") return board.show($("board"), "", !small);
+  const mark = myMark ?? (big && markOf(big.key));
+  if (!mark || !(stage === "screen" || board.hasNotes(mark))) {
+    board.hide();
+    return notes.remove();
+  }
+  const tile = myMark ? $("you") : slots[big.slot].element;
+  if (notes.parentElement !== tile) tile.append(notes);
+  board.show(notes, mark, stage === "screen" && !small);
+}
+
+for (const name of ["open-board", "menu-board"]) {
+  whenPressed($(name), async () => {
+    toggleMenu(false);
+    if (stage === "board") return openStage("");
+    await openStage("board");
+    sendDrawing({ open: true }); // the others see it too
+  });
+}
+whenPressed($("draw"), () => openStage("screen"));
+$("board-close").onclick = () => openStage("");
+
 // ---------- recording ----------
 //
 // The video and the transcript stay in this browser, locked with a key of your account.
@@ -942,10 +1055,13 @@ let alone = null;
 function peopleNow() {
   const others = lastPeople.map(({ slot, name, picture, paused }) => {
     const { element, stream } = slots[slot];
+    const onStage = picture === "screen" && stage !== "board";
     const video = picture === "off" || paused || !stream.getVideoTracks().length ? null : element.querySelector("video");
-    return { name, video, isScreen: picture === "screen" };
+    return { name, video, isScreen: onStage, notes: notes.parentElement === element ? board?.picture() : null };
   });
-  return [...others, { name: me?.name ?? "", video: call?.picture ? $("mine") : null, isScreen: Boolean(call?.screen) }];
+  const drawn = stage === "board" && board?.picture();
+  if (drawn) others.unshift({ name: "Whiteboard", video: drawn, isScreen: true });
+  return [...others, { name: me?.name ?? "", video: call?.picture ? $("mine") : null, isScreen: Boolean(call?.screen) && !drawn, notes: notes.parentElement === $("you") ? board?.picture() : null }];
 }
 
 function startRecording() {
@@ -1096,6 +1212,8 @@ function afterMove() {
   document.body.classList.toggle("away", Boolean(small));
   for (const video of $("call").querySelectorAll("video")) if (video.srcObject) video.play().catch(() => {});
   arrange();
+  showBoard();
+  board?.moved();
   drawFloating();
 }
 $("return").onclick = stopFloating;

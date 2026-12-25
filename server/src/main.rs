@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use aws_lc_rs::hmac;
+use aws_lc_rs::{hmac, rand};
 use axum::{
     Json, Router,
     extract::{
@@ -23,12 +23,12 @@ use axum::{
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use login::Login;
 use media::Command;
-use rooms::{Ask, Entry, MAX_CHAT, MAX_KEY, Person, Rooms, Tell, is_code};
+use rooms::{Ask, Entry, MAX_CHAT, MAX_DRAW, MAX_KEY, Person, Rooms, Tell, is_code};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::{
@@ -42,6 +42,8 @@ const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "👏", "🎉", "✋"];
 const SILENT_LIMIT: Duration = Duration::from_secs(50);
 /// How many chat messages a page may send between two pings. One to everyone in a full call counts as seven.
 const MAX_CHATS: u32 = 300;
+/// The same for drawings. A page sends at most 20 in a second.
+const MAX_DRAWS: u32 = 1000;
 
 struct App {
     rooms: Mutex<Rooms>,
@@ -67,8 +69,14 @@ async fn main() {
     if recording_secret.is_none() {
         eprintln!("Nobody can record: put RECORDING_SECRET in the file .env, with at least 32 letters");
     }
+    // Without a secret, links belong to their makers only until the server starts again.
+    let link_secret = recording_secret.clone().unwrap_or_else(|| {
+        let mut bytes = [0; 32];
+        rand::fill(&mut bytes).expect("No random numbers");
+        format!("{bytes:?}")
+    });
     let media = start_media();
-    let app = Arc::new(App { rooms: Default::default(), media, clerk_key, recording_secret, login, next_connection: AtomicU64::new(1) });
+    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, clerk_key, recording_secret, login, next_connection: AtomicU64::new(1) });
 
     let minute = app.clone();
     tokio::spawn(async move {
@@ -148,9 +156,13 @@ fn key_of(secret: &str, user: &str) -> Vec<u8> {
     hmac::sign(&secret, format!("alap recordings {user}").as_bytes()).as_ref().to_vec()
 }
 
-/// Links such as /AbX4 show the same page as the home page.
+/// Links such as /abc-defg-hij show the same page as the home page.
 async fn page(uri: Uri, headers: HeaderMap, index: String) -> Response {
     let path = uri.path().trim_start_matches('/');
+    // Links had four letters before.
+    if path.len() == 4 && path.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Redirect::to("/").into_response();
+    }
     if !is_code(path) && !["", "sso-callback"].contains(&path) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -212,7 +224,7 @@ fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
         Ask::Watch { room } => app.rooms.lock().unwrap().watch(person, room)?,
         Ask::Enter { room, how, offer, state, key } => {
             let entry = Entry { person: person.clone(), offer, state, key };
-            if let Some(entry) = app.rooms.lock().unwrap().enter(entry, room.clone(), how)? {
+            if let Some((room, entry)) = app.rooms.lock().unwrap().enter(entry, room, how)? {
                 app.media.send(Command::Enter { room, entry }).ok()?;
             }
         }
@@ -231,7 +243,10 @@ fn answer(app: &App, person: &Person, ask: Ask) -> Option<()> {
         Ask::Chat { to, data } if data.len() <= MAX_CHAT => {
             app.media.send(Command::Chat { from: person.connection, to, data }).ok()?;
         }
-        Ask::Secret { .. } | Ask::Chat { .. } => return None,
+        Ask::Draw { to, data } if data.len() <= MAX_DRAW => {
+            app.media.send(Command::Draw { from: person.connection, to, data }).ok()?;
+        }
+        Ask::Secret { .. } | Ask::Chat { .. } | Ask::Draw { .. } => return None,
         Ask::State { state } => app.media.send(Command::State { connection: person.connection, state }).ok()?,
     }
     Some(())
@@ -251,11 +266,13 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
     let mut ping = interval(PING_EVERY);
     let mut last_heard = Instant::now();
     let mut chats = 0;
+    let mut draws = 0;
     loop {
         tokio::select! {
             tell = to_tell.recv() => send(&mut socket, &tell?).await?,
             _ = ping.tick() => {
                 chats = 0;
+                draws = 0;
                 if last_heard.elapsed() > SILENT_LIMIT {
                     return None;
                 }
@@ -266,7 +283,8 @@ async fn talk(app: &App, mut socket: WebSocket, connection: u64, origin: &str) -
                 if let Message::Text(text) = message?.ok()? {
                     let ask: Ask = serde_json::from_str(&text).ok()?;
                     chats += u32::from(matches!(ask, Ask::Chat { .. }));
-                    if chats > MAX_CHATS {
+                    draws += u32::from(matches!(ask, Ask::Draw { .. }));
+                    if chats > MAX_CHATS || draws > MAX_DRAWS {
                         return None;
                     }
                     answer(app, &person, ask)?;

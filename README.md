@@ -1,6 +1,6 @@
 # Alap
 
-Simple video calls in the browser. Log in with Google, start a call, and send the link, such as `ourdomain.com/AbX4`.
+Simple video calls in the browser. Log in with Google, start a call, and send the link, such as `ourdomain.com/abc-defg-hij`.
 
 - `web/` is the website: plain HTML, CSS and JavaScript, with nothing to build.
 - `server/` is a small Rust server. It shows the website, checks the login, and passes on the video and sound.
@@ -17,7 +17,7 @@ The first time, it also loads the files for live captions with `./get-captions.s
 | Name | Meaning |
 |---|---|
 | `CLERK_PUBLISHABLE_KEY` | From Clerk Dashboard > API keys. `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` works too. The secret key is not needed. |
-| `RECORDING_SECRET` | At least 32 random letters, for the keys of recordings. `./start.sh` makes one. Keep a copy: when it changes, nobody can open old recordings any more. Without it, nobody can record. |
+| `RECORDING_SECRET` | At least 32 random letters, for the keys of recordings, and to know who made a link. `./start.sh` makes one. Keep a copy: when it changes, nobody can open old recordings any more, and old links stop working. Without it, nobody can record, and links work until the server starts again. |
 | `ADDRESS` | Where the server listens. Normally `127.0.0.1:5173`. |
 | `MEDIA_PORT` | The UDP port for video and sound. Normally `5180`. On a real server, open it in the firewall. |
 | `MEDIA_IP` | The address where browsers find that port. Normally the address of this computer in your network. On a real server, its public address. |
@@ -36,10 +36,11 @@ It must pass on WebSockets and keep the `Host` header.
 - In the chat, you choose who gets each message: everyone, or one person. Messages are end-to-end encrypted too, and the server cannot tell what they say or whether they are private. They are not saved: people who join later do not see older messages, and they are gone when you leave or load the page again.
 - Live captions are in English, and only on computers. They are off until you turn them on in the smiley menu, and only you see them. Your device makes them from the voices it receives, so no other service hears the call. The first time, they load 88 MB, which stays on your disk. They need 200 to 300 MB of memory while they are on, and free it when you turn them off or leave the call. They come from sherpa-onnx (Apache License 2.0) and the model Kroko ASR by Banafo (CC BY-SA), see `web/captions/LICENSE.txt`.
 - On computers, you can record a call in the smiley menu. Everyone sees who records, all the time. The video, the sound and a transcript from the captions stay in your browser, never on the server, about 700 MB for an hour. On the first page you can search for names and for what was said. Recordings are locked with a key of your account, which the server gives only to that account, so nobody else who uses the browser can open them. Moving to another Clerk application gives everyone a new account, and old recordings stay locked. Clearing the data of the browser deletes recordings, and Safari may do that after a week without a visit, so save a copy of what you need. A saved copy is a normal file and is not locked.
+- Whiteboard: anyone can open it in a call, and it opens for the others too. It has a pen, eraser, shapes, arrows, lines, text, a laser pointer, colors, fill, dashed lines, undo, zoom, and saving as a picture. When someone shares their screen, anyone can draw on it, and it is at the same place for everyone. These notes are on the picture in the call, not on the real screen of the person who shares, and go away when the sharing ends. Drawings are end-to-end encrypted. They are gone when the call ends, so save a picture if you need it. A recording shows them as you see them.
 - Background blur is off until you choose low, medium or high in the smiley menu. It happens on your device, needs about 80 MB more memory while it is on, and frees it when you turn it off. `web/blur/` has what finds you in the picture, made by Google (Apache License 2.0). Browsers that cannot do it do not show it.
 - Screen sharing and picture in picture are only for computers, as browsers on phones and tablets do not have them.
 - Dark mode follows your device until you choose in your account at the top right, or in the smiley menu during a call.
-- Two minutes after everyone has left, a link is free for anyone.
+- A link belongs to the person who made it, and works as often as they want. Nobody else can start a call with it. After everyone has left, the people who were inside can still come back for two minutes. We do not save who made which link: half of its letters are calculated from the account and `RECORDING_SECRET`.
 - Recent calls are saved only in the browser.
 - One person can try at most 30 links in a minute, so guessing a code takes very long.
 

@@ -51,7 +51,7 @@ test("start, let someone in, talk, leave and come back", async ({ context }) => 
   await button(asha, "Copy the link").click();
   await expect(asha.getByText("Link copied")).toBeVisible();
   expect(await asha.evaluate(() => navigator.clipboard.readText())).toBe(`http://localhost:5174${link}`);
-  expect(link).toMatch(/^\/[A-Za-z0-9]{4}$/);
+  expect(link).toMatch(/^\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
 
   const ravi = await join(context, asha, link, "Ravi Das");
   await videoMoves(main(asha));
@@ -165,7 +165,7 @@ test("a shared screen becomes the big picture for everyone", async ({ context })
 });
 
 test("declined, early, and gone", async ({ context }) => {
-  const early = await open(context, "Mina Roy", "/AbX4");
+  const early = await open(context, "Mina Roy", "/abc-defg-hij");
   await expect(heading(early, "Nobody is here yet")).toBeVisible();
   await expect(button(early, "Join the call")).toBeDisabled();
 
@@ -249,23 +249,34 @@ test("the app works even when Google Fonts does not answer", async ({ context })
   await expect(button(page, "Start a call")).toBeVisible();
 });
 
-test("a new code is used when the first one is taken", async ({ context }) => {
-  const [, link] = await start(context);
-  const ravi = await open(context, "Ravi Das");
-  // The first random code is the one Asha already has.
-  await ravi.evaluate((code) => {
-    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    const real = crypto.getRandomValues.bind(crypto);
-    let first = true;
-    crypto.getRandomValues = (bytes) => {
-      if (!first || bytes.length !== 4) return real(bytes);
-      first = false;
-      return bytes.map((_, i) => chars.indexOf(code[i]));
-    };
-  }, link.slice(1));
-  await button(ravi, "Start a call").click();
-  await expect(ravi.getByText("Waiting for someone to join")).toBeVisible();
-  expect(new URL(ravi.url()).pathname).not.toBe(link);
+test("only the person who made a link can start it again", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  await button(ravi, "End call").click();
+  await button(asha, "End call").click();
+
+  // Someone else sees that nobody is there, and gets in only when Asha is back.
+  const mina = await open(context, "Mina Roy", link);
+  await expect(heading(mina, "Nobody is here yet")).toBeVisible();
+  await expect(button(mina, "Join the call")).toBeDisabled();
+  // Asha goes in without asking anyone. Capital letters and no lines are fine too.
+  await asha.getByLabel("Call ID").fill(link.slice(1).replaceAll("-", "").toUpperCase());
+  await button(asha, "Go to this call").click();
+  await expect(heading(asha, "Start your call again?")).toBeVisible();
+  await button(asha, "Join the call").click();
+  await expect(asha.getByText("Waiting for someone to join")).toBeVisible();
+  expect(new URL(asha.url()).pathname).toBe(link);
+  await button(mina, "Join the call").click();
+  await button(asha, "Allow Mina Roy").click();
+  await videoMoves(main(mina));
+  // Every new call has a new link
+  const [, other] = await start(context);
+  expect(other).not.toBe(link);
+});
+
+test("a link from before leads to the first page", async ({ context }) => {
+  const page = await open(context, "Ravi Das", "/AbX4");
+  expect(new URL(page.url()).pathname).toBe("/");
 });
 
 test("recent calls, and going to a call by its ID", async ({ context }) => {
@@ -274,7 +285,7 @@ test("recent calls, and going to a call by its ID", async ({ context }) => {
   await expect(ravi.getByText("Recent Calls")).toBeHidden();
   await ravi.getByLabel("Call ID").fill("no");
   await button(ravi, "Go to this call").click();
-  await expect(ravi.getByRole("alert")).toContainText("A call ID has 4 letters or numbers");
+  await expect(ravi.getByRole("alert")).toContainText("A call ID has 10 letters");
   await ravi.getByLabel("Call ID").fill(link.slice(1));
   await button(ravi, "Go to this call").click();
   await expect(heading(ravi, "Join Asha Sen?")).toBeVisible();
@@ -299,12 +310,12 @@ test("recent calls, and going to a call by its ID", async ({ context }) => {
 test("a full call", async ({ context }) => {
   await context.routeWebSocket("**/ws", (page) => page.onMessage((message) => {
     if (JSON.parse(message).type === "watch") {
-      page.send(JSON.stringify({ type: "inside", names: [..."ABCDEFGH"] }));
+      page.send(JSON.stringify({ type: "inside", names: [..."ABCDEFGH"], mine: false }));
     } else {
       page.send(JSON.stringify({ type: "ready" }));
     }
   }));
-  const page = await open(context, "Ravi Das", "/AbX4");
+  const page = await open(context, "Ravi Das", "/abc-defg-hij");
   await expect(page.getByText("This call is full.")).toBeVisible();
   await expect(button(page, "Join the call")).toBeDisabled();
 });
@@ -1224,4 +1235,150 @@ test("a phone shows your photo with You, not your name, and the first page tells
   await guest.goto("/");
   await expect(guest.locator("#login").getByText("Calls are end-to-end encrypted")).toBeVisible();
   await guest.close();
+});
+
+// ---------- the whiteboard ----------
+
+const canvas = (page) => page.locator("#board-picture");
+// What is on the board, from the page itself
+const drawn = (page) => page.evaluate(async () => (await import("/board.js")).everything().filter(({ gone }) => !gone).map(({ id, t, p, k, w, s }) => ({ id, t, k, s, w: Math.round(w), points: p?.length })));
+const kinds = async (page) => (await drawn(page)).map(({ t }) => t).sort().join();
+async function pull(page, from, to, steps = 12) {
+  const { x, y } = await canvas(page).boundingBox();
+  await page.mouse.move(x + from[0], y + from[1]);
+  await page.mouse.down();
+  await page.mouse.move(x + to[0], y + to[1], { steps });
+  await page.mouse.up();
+}
+const tool = (page, name) => page.locator("#board-tools").getByRole("button", { name }).click();
+
+test("everyone draws on the same whiteboard", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  await button(asha, "Whiteboard").click();
+  await expect(canvas(asha)).toBeVisible();
+  await expect(canvas(ravi)).toBeVisible(); // it opens for the others too
+  await expect(asha.locator(".person:visible")).toHaveCount(2);
+
+  await pull(asha, [150, 200], [400, 300]);
+  await tool(asha, /^Rectangle/);
+  await pull(asha, [450, 200], [600, 300]);
+  await tool(ravi, /^Arrow/);
+  await pull(ravi, [200, 400], [500, 420]);
+  await tool(ravi, /^Text/);
+  await canvas(ravi).click({ position: { x: 620, y: 400 } });
+  await ravi.keyboard.type("Hello Asha");
+  await ravi.keyboard.press("Escape");
+  for (const page of [asha, ravi]) await expect.poll(() => kinds(page)).toBe("arrow,pen,rect,text");
+  await expect.poll(async () => JSON.stringify(await drawn(asha))).toBe(JSON.stringify(await drawn(ravi)));
+
+  // Someone who comes later sees all of it
+  const mina = await open(context, "Mina Roy", link);
+  await button(mina, "Join the call").click();
+  await button(asha, "Allow Mina Roy").click();
+  await expect.poll(() => kinds(mina)).toBe("arrow,pen,rect,text");
+  await expect(canvas(mina)).toBeVisible();
+
+  // Eraser, undo and redo reach everyone
+  await tool(mina, /^Eraser/);
+  await pull(mina, [820, 200], [820, 380]); // nothing is there
+  await expect.poll(() => kinds(mina)).toBe("arrow,pen,rect,text");
+  await tool(ravi, /^Eraser/);
+  await pull(ravi, [300, 380], [300, 440]);
+  for (const page of [asha, ravi, mina]) await expect.poll(() => kinds(page)).toBe("pen,rect,text");
+  await tool(ravi, /^Undo/);
+  for (const page of [asha, mina]) await expect.poll(() => kinds(page)).toBe("arrow,pen,rect,text");
+  await tool(ravi, /^Redo/);
+  for (const page of [asha, mina]) await expect.poll(() => kinds(page)).toBe("pen,rect,text");
+
+  // It closes only for you, and its memory is free then.
+  await tool(asha, /^Close/);
+  await expect(canvas(asha)).toHaveCount(0);
+  await expect(canvas(ravi)).toBeVisible();
+  await expect(asha.locator("#call")).toHaveAttribute("data-view", "grid");
+  // After the call, nothing is left.
+  await button(ravi, "End call").click();
+  expect(await drawn(ravi)).toEqual([]);
+});
+
+test("the server cannot read what is drawn", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const said = [];
+  const ravi = await context.newPage();
+  ravi.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => said.push(String(payload))));
+  await ravi.goto(`${link}?as=Ravi Das`);
+  await button(ravi, "Join the call").click();
+  await button(asha, "Allow Ravi Das").click();
+  await videoMoves(main(ravi));
+  await button(asha, "Whiteboard").click();
+  await tool(asha, /^Text/);
+  await canvas(asha).click({ position: { x: 300, y: 300 } });
+  await asha.keyboard.type("Secret plan");
+  await asha.keyboard.press("Escape");
+  await expect.poll(async () => (await drawn(ravi))[0]?.k).toBe("Secret plan");
+  const drawings = said.map((text) => JSON.parse(text)).filter(({ type }) => type === "draw");
+  expect(drawings.length).toBeGreaterThan(0);
+  for (const { data } of drawings) expect(Buffer.from(data, "base64").toString("latin1")).not.toMatch(/Secret|"e"/);
+});
+
+test("draw on a shared screen", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await join(context, asha, link, "Ravi Das");
+  const mina = await join(context, asha, link, "Mina Roy");
+  await expect(button(asha, "Draw on the screen")).toBeHidden();
+  await mina.evaluate(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 1280, height: 720 });
+    const draw = canvas.getContext("2d");
+    let x = 0;
+    setInterval(() => { draw.fillStyle = `hsl(${x++} 30% 80%)`; draw.fillRect(0, 0, 1280, 720); }, 30);
+    navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(30);
+  });
+  await button(mina, "Share your screen").click();
+  await expect(asha.locator(".person.main.screen")).toBeVisible();
+  await button(asha, "Draw on the screen").click();
+  const box = await canvas(asha).boundingBox();
+  await pull(asha, [box.width * 0.25, box.height * 0.25], [box.width * 0.75, box.height * 0.5]);
+
+  // It is on the same place of the screen for everyone, whatever the size. Mina sees it on her own small picture.
+  for (const page of [ravi, mina]) {
+    await expect(canvas(page)).toBeVisible();
+    await expect(page.locator("#board-tools")).toBeHidden();
+    await expect.poll(async () => (await drawn(page))[0]?.w).toBeGreaterThan(490);
+    expect((await drawn(page))[0].w).toBeLessThan(510);
+  }
+  await expect(mina.locator("#you canvas#board-picture")).toBeVisible();
+  await button(mina, "Draw on the screen").click();
+  await expect(mina.locator("#you.main.screen")).toBeVisible();
+  await expect(mina.locator("#board-tools")).toBeVisible();
+
+  // When the sharing ends, so do the notes.
+  await button(mina, "Stop sharing").click();
+  for (const page of [asha, ravi, mina]) {
+    await expect(canvas(page)).toHaveCount(0);
+    expect(await drawn(page)).toEqual([]);
+    await expect(page.locator("#call")).toHaveAttribute("data-view", "grid");
+  }
+});
+
+test("what you draw while your line is broken reaches the others later", async ({ context }) => {
+  const [asha, link] = await start(context);
+  const ravi = await context.newPage();
+  const lines = [];
+  await ravi.routeWebSocket("**/ws", (line) => {
+    const server = line.connectToServer();
+    lines.push({ line, server });
+  });
+  await ravi.goto(`${link}?as=Ravi Das`);
+  await button(ravi, "Join the call").click();
+  await button(asha, "Allow Ravi Das").click();
+  await videoMoves(main(ravi));
+  await button(ravi, "Whiteboard").click();
+  await expect(canvas(asha)).toBeVisible();
+  const before = lines.length;
+  await lines.at(-1).line.close();
+  await lines.at(-1).server.close();
+  await pull(ravi, [150, 200], [400, 300], 4);
+  await pull(asha, [450, 200], [600, 300], 4);
+  await expect.poll(() => lines.length).toBeGreaterThan(before);
+  for (const page of [asha, ravi]) await expect.poll(() => kinds(page)).toBe("pen,pen");
 });

@@ -15,6 +15,18 @@ const HANDOVER = 500;
 
 // Marks a chat message, so the server cannot pass one off as a key, or a key as a message.
 const CHAT = new TextEncoder().encode("alap chat");
+const DRAW = new TextEncoder().encode("alap draw");
+const OLD_KEYS = 3; // of each person, for drawings that are still on the way
+
+// btoa for more bytes than a function can take at once
+const longText = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
+
+// Drawings go to everyone at once, so everyone opens them with the same key. It comes from the key of our video.
+async function drawKey(raw, use) {
+  const base = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: DRAW },
+    base, { name: "AES-GCM", length: 256 }, false, [use]);
+}
 
 const IN_PAGE = "createEncodedStreams" in (window.RTCRtpSender?.prototype ?? {});
 export const canLock = () => (IN_PAGE || "RTCRtpScriptTransform" in window) && Boolean(crypto.subtle);
@@ -28,7 +40,8 @@ export class Lock {
     else this.worker = new Worker("/lock-worker.js", { type: "module" });
     this.people = new Map(); // id -> { key, shared }
     this.early = new Map(); // keys from people we have not heard of yet
-    this.earlyChats = []; // and their chat messages, such as just after our line broke
+    this.earlyWords = []; // and their messages and drawings, such as just after our line broke
+    this.drawKeys = new Map(); // for each person, the keys of their drawings: number -> key
     this.number = 0;
     this.used = false; // somebody has our key
     this.code = "";
@@ -52,6 +65,7 @@ export class Lock {
     this.number = (this.number + 1) % 256;
     this.raw = crypto.getRandomValues(new Uint8Array(32));
     this.mine = { number: this.number, key: await crypto.subtle.importKey("raw", this.raw, "AES-GCM", false, ["encrypt"]) };
+    this.myDrawKey = await drawKey(this.raw, "encrypt");
   }
 
   tell(message) {
@@ -89,6 +103,7 @@ export class Lock {
       const before = this.people;
       if (before.size === list.length && list.every(({ id, key }) => before.get(id)?.key === key)) return;
       this.people = new Map();
+      for (const id of this.drawKeys.keys()) if (!list.some((person) => person.id === id)) this.drawKeys.delete(id);
       for (const { id, key } of list) {
         const old = before.get(id);
         try {
@@ -111,9 +126,9 @@ export class Lock {
         this.early.delete(id);
         if (data) await this.unpack(id, person, data);
       }
-      const chats = this.earlyChats;
-      this.earlyChats = [];
-      for (const { from, data, next } of chats) this.openChat(from, data, next);
+      const words = this.earlyWords;
+      this.earlyWords = [];
+      for (const open of words) open();
     });
   }
 
@@ -152,6 +167,11 @@ export class Lock {
     const opened = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.subarray(0, 12) }, shared.in, all.subarray(12)));
     const key = await crypto.subtle.importKey("raw", opened.subarray(1), "AES-GCM", false, ["decrypt"]);
     this.tell({ key: { person: from, number: opened[0], key } });
+    const known = this.drawKeys.get(from) ?? new Map();
+    known.delete(opened[0]);
+    known.set(opened[0], await drawKey(opened.subarray(1), "decrypt"));
+    if (known.size > OLD_KEYS) known.delete(known.keys().next().value);
+    this.drawKeys.set(from, known);
   }
 
   // Locks a chat message for each of these people, given by their public keys. It goes to all of them, or fails.
@@ -163,7 +183,7 @@ export class Lock {
       const all = await Promise.all(found.map(async ([id, { shared }]) => {
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const locked = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: CHAT }, shared.out, plain);
-        return [id, btoa(Array.from(new Uint8Array([...iv, ...new Uint8Array(locked)]), (b) => String.fromCharCode(b)).join(""))];
+        return [id, longText(new Uint8Array([...iv, ...new Uint8Array(locked)]))];
       }));
       for (const [id, data] of all) send(id, data);
     };
@@ -175,14 +195,43 @@ export class Lock {
     return this.next(async () => {
       const person = this.people.get(from);
       if (!person) {
-        if (this.earlyChats.length < 20) this.earlyChats.push({ from, data, next });
-        return;
+        return this.waitFor(() => this.openChat(from, data, next));
       }
       const all = bytes(data);
       const iv = all.subarray(0, 12);
       const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: CHAT }, person.shared.in, all.subarray(12));
       if (this.seen.has(text(iv))) return;
       this.seen.add(text(iv));
+      next(JSON.parse(new TextDecoder().decode(opened)));
+    });
+  }
+
+  waitFor(open) {
+    if (this.earlyWords.length < 20) this.earlyWords.push(open);
+  }
+
+  // Locks something on the whiteboard once, for everyone in the call.
+  draw(message, send) {
+    return this.next(async () => {
+      if (!this.people.size) return;
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const plain = new TextEncoder().encode(JSON.stringify(message));
+      const locked = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: DRAW }, this.myDrawKey, plain));
+      const all = new Uint8Array(13 + locked.length);
+      all[0] = this.number;
+      all.set(iv, 1);
+      all.set(locked, 13);
+      send(longText(all));
+    });
+  }
+
+  openDraw(from, data, next) {
+    return this.next(async () => {
+      if (!this.people.has(from)) return this.waitFor(() => this.openDraw(from, data, next));
+      const all = bytes(data);
+      const key = this.drawKeys.get(from)?.get(all[0]);
+      if (!key) return; // from before we came
+      const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.subarray(1, 13), additionalData: DRAW }, key, all.subarray(13));
       next(JSON.parse(new TextDecoder().decode(opened)));
     });
   }
