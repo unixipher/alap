@@ -159,7 +159,7 @@ test("a backup comes back on another device, with the password or the code, and 
   await old.reload();
   const notes = old.context().newPage();
   await (await notes).goto("http://localhost:5190/");
-  await (await notes).evaluate(() => { localStorage.notes = JSON.stringify([{ id: "n1", title: "Secret plan", text: "Secret plan", changed: 5 }]); });
+  await (await notes).evaluate(() => { localStorage.notes = JSON.stringify([{ id: "id-of-the-note", title: "Secret plan", text: "Secret plan", changed: 5 }]); });
   const code = await make(old);
   expect(code).toMatch(/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
   expect(await old.evaluate(() => window.scope)).toBe("https://www.googleapis.com/auth/drive.appdata");
@@ -168,7 +168,7 @@ test("a backup comes back on another device, with the password or the code, and 
   const files = [...drive.files.values()];
   expect(files).toHaveLength(4);
   const all = files.map(({ name, data }) => name + data.toString("latin1")).join();
-  for (const secret of ["budget", "Omar", "Secret", "abc-defg", id, "n1", code, code.replaceAll("-", ""), PASSWORD]) expect(all).not.toContain(secret);
+  for (const secret of ["budget", "Omar", "Secret", "abc-defg", id, "id-of-the-note", code, code.replaceAll("-", ""), PASSWORD]) expect(all).not.toContain(secret);
   // Our server and the account are not enough to open it: the key is not made from them.
   expect(JSON.parse(files.find(({ name }) => name === "keys.json").data)).toEqual({ version: 1, id: expect.any(String), salt: expect.any(String), rounds: 600_000, password: expect.any(String), code: expect.any(String) });
 
@@ -178,7 +178,7 @@ test("a backup comes back on another device, with the password or the code, and 
     await expect(other.getByRole("alert").filter({ visible: true })).toHaveText("This password or code is not right.");
     await other.getByLabel("Password or recovery code").fill(secret);
     await button(other, "Open the backup").click();
-    await expect(other.getByText("Back on this device: 1 past call, 1 recording and 1 note.")).toBeVisible({ timeout: 15_000 });
+    await expect(other.getByText("Restored: 1 past call, 1 recording and 1 note.")).toBeVisible({ timeout: 15_000 });
     expect(await recorded(other)).toMatchObject([{ id, names: ["Omar Das"], noVideo: true, lines: [{ text: "The budget is nine thousand" }] }]);
     await button(other, "Back").click();
     await expect(other.locator("#calls strong").first()).toHaveText("Omar Das");
@@ -197,8 +197,7 @@ test("big videos go in parts, only when you want them, and come back whole", asy
   await old.reload();
   await make(old);
   expect(drive.uploads.size).toBe(0);
-  await button(old, "Save videos too").click();
-  await expect(button(old, "Save videos too")).toHaveAttribute("aria-pressed", "true");
+  await old.getByLabel("Videos", { exact: true }).check();
   await button(old, "Back up now").click();
   await expect.poll(() => drive.asked.filter((one) => one.startsWith("PUT")).length, { timeout: 15_000 }).toBe(3);
   await expect(old.getByText(/^Last backup:/)).toBeVisible();
@@ -211,9 +210,9 @@ test("big videos go in parts, only when you want them, and come back whole", asy
 
   const other = await device(browser, drive, "Uma Roy");
   await unlock(other, PASSWORD);
-  await expect(other.getByText(/^Bring back 1 video too\? 9 MB$/)).toBeVisible({ timeout: 15_000 });
+  await expect(other.getByText(/^Restore 1 video too\? 9 MB$/)).toBeVisible({ timeout: 15_000 });
   await button(other, "Yes").click();
-  await expect(other.getByText("Back on this device: 1 video.")).toBeVisible({ timeout: 20_000 });
+  await expect(other.getByText("Restored: 1 video.")).toBeVisible({ timeout: 20_000 });
   expect(await isWhole(other, id, size)).toBe(true);
   expect((await recorded(other))[0].noVideo).toBeUndefined();
   await Promise.all([old, other].map((page) => page.context().close()));
@@ -238,8 +237,8 @@ test("what you delete goes from the backup too, and an empty device deletes noth
   await button(old, "Back up now").click();
   await expect.poll(() => drive.files.size).toBe(count - 1);
   await expect(old.getByText(/^Last backup:/)).toBeVisible();
-  await button(old, "Bring back").click();
-  await expect(old.getByText("Back on this device: 1 recording.")).toBeVisible();
+  await button(old, "Restore").click();
+  await expect(old.getByText("Restored: 1 recording.")).toBeVisible();
   expect((await recorded(old)).map(({ id }) => id)).toEqual([two]);
 
   await button(old, "Delete the backup").click();
@@ -314,7 +313,7 @@ test("in Safari, the notes also reach the Notes app itself, and come from there"
 
   const other = await device(browser, drive, "Yara Roy", true);
   await unlock(other, PASSWORD);
-  await expect(other.getByText("Back on this device: 1 note.")).toBeVisible({ timeout: 15_000 });
+  await expect(other.getByText("Restored: 1 note.")).toBeVisible({ timeout: 15_000 });
   await expect(other.getByText("Show 1 note in the Notes app too?")).toBeVisible();
   const opens = other.waitForEvent("popup");
   await button(other, "Yes").click();
@@ -341,9 +340,46 @@ test("you hear which videos are not in the backup", async ({ browser }) => {
   await old.reload();
   await make(old);
   await expect(old.getByText(/^Last backup: .*, without 1 video$/)).toBeVisible();
-  await expect(old.getByText(/^Off, so they are not saved/)).toBeVisible();
+  await expect(old.getByLabel("Videos", { exact: true })).not.toBeChecked();
   const other = await device(browser, drive, "Zoya Roy");
   await unlock(other, PASSWORD);
   await expect(other.getByRole("alert").filter({ visible: true })).toHaveText(/^1 video never came into the backup/);
   await Promise.all([old, other].map((page) => page.context().close()));
+});
+
+test("only what you check is saved, and what was saved before stays", async ({ browser }) => {
+  const drive = new Drive();
+  const page = await device(browser, drive, "Bina Roy", false);
+  const box = (name) => page.getByLabel(name, { exact: true });
+  const bring = (id) => page.evaluate(async (id) => (await import("/my-notes.js")).bringNotes([{ id, title: id, text: id, changed: 5 }]), id);
+  const save = async () => {
+    drive.asked = [];
+    await button(page, "Back up now").click();
+    await expect.poll(() => drive.asked.length).toBeGreaterThan(1);
+    await expect(page.getByText(/^Last backup:/)).toBeVisible();
+  };
+  await bring("n1");
+  await record(page, "first");
+  await make(page);
+  for (const [name, isOn] of [["Calls", true], ["Notes", true], ["Videos", false]]) await expect(box(name)).toBeChecked({ checked: isOn });
+  expect(drive.files.size).toBe(3); // the keys, a note and a call
+
+  await box("Notes").uncheck();
+  await bring("n2");
+  await record(page, "second");
+  await save();
+  expect(drive.files.size).toBe(4);
+
+  // A video needs its call
+  await box("Videos").check();
+  await box("Calls").uncheck();
+  await expect(box("Videos")).not.toBeChecked();
+  await expect(button(page, "Back up now")).toBeDisabled();
+  await box("Notes").check();
+  await record(page, "third");
+  await save();
+  expect(drive.files.size).toBe(5);
+  await box("Videos").check();
+  await expect(box("Calls")).toBeChecked();
+  await page.context().close();
 });

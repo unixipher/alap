@@ -299,7 +299,7 @@
       <input class="field" type="password" id="new-password" aria-label="Password" placeholder="Password, 10 letters or more" autocomplete="new-password">
       <div class="pill field-bar"><input type="password" id="same-password" aria-label="The same password again" placeholder="The same password again" autocomplete="new-password"><button class="circle small main" aria-label="Go on"><svg><use href="#i-arrow"/></svg></button></div>
     </form>
-    <p class="quiet">Do not use one that you use elsewhere. We cannot bring it back for you.</p>
+    <p class="quiet">Do not use one that you use elsewhere. We cannot restore it for you.</p>
   </section>
 
   <section data-for="code">
@@ -329,14 +329,18 @@
 
   <section data-for="ready">
     <p class="lead" id="backup-last" role="status"></p>
-    <label class="option" id="with-videos"><span>Videos too<small class="quiet" id="videos-size"></small></span><button class="circle small" id="backup-videos" aria-label="Save videos too" aria-pressed="false"><svg><use href="#i-video"/></svg></button></label>
+    <fieldset id="what" aria-label="What to save">
+      <label><span>Calls<small class="quiet">With transcripts and summaries</small></span><input type="checkbox" id="save-calls" aria-label="Calls"></label>
+      <label><span>Notes<small class="quiet">From your calls and the Notes app</small></span><input type="checkbox" id="save-notes" aria-label="Notes"></label>
+      <label><span>Videos<small class="quiet" id="videos-size"></small></span><input type="checkbox" id="save-videos" aria-label="Videos"></label>
+    </fieldset>
     <div class="actions">
       <div><button class="circle main" id="back-up" aria-label="Back up now"><svg><use href="#i-cloud"/></svg></button><span class="caption">Back up now</span></div>
-      <div><button class="circle" id="bring-back" aria-label="Bring back"><svg><use href="#i-cloud-down"/></svg></button><span class="caption">Bring back</span></div>
+      <div><button class="circle" id="bring-back" aria-label="Restore"><svg><use href="#i-cloud-down"/></svg></button><span class="caption">Restore</span></div>
       <div><button class="circle" id="new-key" aria-label="Change the password"><svg><use href="#i-key"/></svg></button><span class="caption">Password</span></div>
       <div><button class="circle" id="delete-backup" aria-label="Delete the backup"><svg><use href="#i-delete"/></svg></button><span class="caption">Delete</span></div>
     </div>
-    <p class="quiet">It has your calls, transcripts, summaries and notes. Alap saves by itself for about an hour, or until you close this tab. Then Google needs your yes again.</p>
+    <p class="quiet">Alap saves by itself for about an hour, or until you close this tab. Then Google needs your yes again.</p>
   </section>
 
   <div class="pill" id="backup-ask" hidden><span></span>

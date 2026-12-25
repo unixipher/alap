@@ -85,14 +85,15 @@ async function openCopy(copies, secret) {
 
 // ---------- what this device knows ----------
 //
-// { id, key, last, videos, left, marks }. It is locked with the key of your account, like your recordings.
+// { id, key, last, calls, notes, videos, left, marks }. It is locked with the key of your account, like your recordings.
 // `marks` has what we last saved for each file: { name: { hash, md5 } }.
 
 let state = null;
 export const isOn = () => Boolean(state);
 export const last = () => state?.last ?? 0;
 export const videosLeft = () => state?.left ?? 0; // that are not in the last backup
-export const wantsVideos = () => state?.videos === true;
+// What goes into the backup: "calls", "notes" and "videos". Only videos are off in the beginning, as they are big.
+export const wants = (what) => (what === "videos" ? state?.videos === true : state?.[what] !== false);
 const keep = () => recordings.writeMine("backup", state);
 
 export async function load() {
@@ -104,9 +105,12 @@ export function forget() {
   state = null;
   drive.forget();
 }
-export function setVideos(yes) {
+export function setWants(what, yes) {
   if (!state) return;
-  state.videos = yes;
+  state[what] = yes;
+  // Nobody can find a video again without its call.
+  if (what === "calls" && !yes) state.videos = false;
+  if (what === "videos" && yes) state.calls = true;
   return keep();
 }
 
@@ -227,24 +231,25 @@ export const backUp = (step, free) => alone(async (files, tool, check) => {
     delete marks[name];
   };
 
-  step("Saving your calls...", 0);
-  const history = await tool.name("history");
+  // What you leave out now stays in the backup as it was. Only what you deleted goes, also then.
   const { calls: gone, cleared } = recordings.deleted();
+  step("Saving...", 0);
+  const history = await tool.name("history");
   const old = files.has(history) ? (await readItem(tool, files.get(history))).calls : [];
-  const recent = (await recordings.changeRecent()) ?? [];
+  const recent = wants("calls") ? (await recordings.changeRecent()) ?? [] : [];
   delete marks[history]; // it is put together each time
   const calls = joined(recent, old.filter(({ at }) => at > cleared));
   if (JSON.stringify(calls) !== JSON.stringify(old)) await put(history, { kind: "history", calls });
 
-  const all = await recordings.list();
+  const all = wants("calls") ? await recordings.list() : [];
   for (const [n, { summary, noVideo, ...info }] of all.entries()) {
     step("Saving your calls...", n / all.length);
     await put(await tool.name("call", info.id), { kind: "call", info, summary: summary ?? null }, (theirs) => !summary && theirs.summary);
   }
   for (const id of gone) for (const kind of ["call", "video"]) await drop(await tool.name(kind, id));
 
-  step("Saving your notes...", 0);
-  const mine = await notesFor();
+  if (wants("notes")) step("Saving your notes...", 0);
+  const mine = wants("notes") ? await notesFor() : { notes: [], gone: [] };
   for (const [n, note] of (mine?.notes ?? []).entries()) {
     step("Saving your notes...", n / mine.notes.length);
     await put(await tool.name("note", note.id), { kind: "note", note }, (theirs) => theirs.note.changed > note.changed);
@@ -337,9 +342,9 @@ export const restore = (step, free, withVideos) => alone(async (files, tool, che
     }
     const hash = item.kind === "history" ? null : toHex(await crypto.subtle.digest("SHA-256", words.encode(JSON.stringify(item))));
     if (hash) state.marks[file.name] = { hash, md5: file.md5Checksum };
-    step("Bringing back your calls and notes...", ++n / small.length);
+    step("Restoring your calls and notes...", ++n / small.length);
   };
-  step("Bringing back your calls and notes...", 0);
+  step("Restoring your calls and notes...", 0);
   const queue = [...small];
   await Promise.all([1, 2, 3, 4].map(async () => { for (let file; (file = queue.shift());) await one(file); }));
   found.allNotes = notes;
@@ -369,7 +374,7 @@ export const restore = (step, free, withVideos) => alone(async (files, tool, che
         const data = await drive.read(file, n * PART, Math.min((n + 1) * PART, Number(file.size)));
         check();
         yield await unseal(tool.key, `${file.name} ${n}${n === count - 1 ? " last" : ""}`, data);
-        step("Bringing back your videos...", (done += data.length) / size);
+        step("Restoring your videos...", (done += data.length) / size);
       }
     };
     await recordings.bringVideo(info, pieces());

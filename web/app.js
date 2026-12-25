@@ -380,6 +380,7 @@ function openRecording(recording, title, line) {
 // See backup.js. The step on the page is "start", "new", "code", "open", "busy" or "ready".
 
 const step = (name) => ($("backup").dataset.step = name);
+const KINDS = ["calls", "notes", "videos"];
 let changing = false; // they choose another password
 let sure = null; // what happens after a yes
 let isBusy = false; // not `busy`, as you can start a call while a backup goes on
@@ -393,13 +394,14 @@ const many = (count, name) => `${count} ${name}${count === 1 ? "" : "s"}`;
 
 function drawBackup() {
   $("backup-text").textContent = backup.isOn()
-    ? "Connect Google Drive again to save what is new, or to bring something back."
+    ? "Connect Google Drive again to save what is new, or to restore something."
     : "Keep your calls, transcripts, summaries and notes in your own Google Drive, so a new phone or computer has them too.";
   const last = backup.last();
   $("backup-last").textContent = last ? `Last backup: ${dayOf(last)}${backup.videosLeft() ? `, without ${many(backup.videosLeft(), "video")}` : ""}` : "Nothing is saved yet.";
-  $("backup-videos").setAttribute("aria-pressed", backup.wantsVideos());
+  for (const what of KINDS) $(`save-${what}`).checked = backup.wants(what);
+  $("back-up").disabled = !KINDS.some(backup.wants);
   const size = recorded.reduce((sum, one) => sum + (one.noVideo ? 0 : one.size), 0);
-  $("videos-size").textContent = size ? `${backup.wantsVideos() ? "On" : "Off, so they are not saved"} • ${sizeOf(size)}` : "There are none on this device";
+  $("videos-size").textContent = size ? `${sizeOf(size)} on this device` : "There are none on this device";
 }
 function showStep(name) {
   askSure(null);
@@ -474,7 +476,7 @@ $("connect-drive").onclick = () => withDrive(async () => {
   else await saveBackup();
 });
 
-async function saveBackup(hasAllNotes = !myNotes.areApart) {
+async function saveBackup(hasAllNotes = !myNotes.areApart || !backup.wants("notes")) {
   showProgress("Saving your calls...", 0);
   const { notesMissing } = await backup.backUp(showProgress, ofCall);
   showStep("ready");
@@ -524,17 +526,17 @@ $("code-saved").onclick = () => withDrive(async () => {
 });
 
 async function bringBack(withVideos) {
-  showProgress("Bringing back your calls and notes...", 0);
+  showProgress("Restoring your calls and notes...", 0);
   const found = await backup.restore(showProgress, ofCall, withVideos);
   changeRecent();
   await loadRecordings();
   showStep("ready");
   const parts = [found.past && many(found.past, "past call"), found.calls && many(found.calls, "recording"), found.notes && many(found.notes, "note"), found.videos && many(found.videos, "video")].filter(Boolean);
-  $("backup-last").textContent = parts.length ? `Back on this device: ${list(parts)}.` : "Everything is on this device already.";
+  $("backup-last").textContent = parts.length ? `Restored: ${list(parts)}.` : "Everything is on this device already.";
   if (found.broken) say(`${many(found.broken, "file")} of the backup could not be opened.`);
-  else if (found.notesMissing) say("Your notes did not come back, as the Notes app did not answer. Please try again later.");
-  else if (found.lost) say(`${many(found.lost, "video")} never came into the backup. On the device that recorded it, turn on "Videos too" and back up again.`);
-  const askVideos = () => found.left && askSure(`Bring back ${many(found.left, "video")} too? ${sizeOf(found.size)}`, () => bringBack(true), false);
+  else if (found.notesMissing) say("Your notes were not restored, as the Notes app did not answer. Please try again later.");
+  else if (found.lost) say(`${many(found.lost, "video")} never came into the backup. On the device that recorded it, check "Videos" and back up again.`);
+  const askVideos = () => found.left && askSure(`Restore ${many(found.left, "video")} too? ${sizeOf(found.size)}`, () => bringBack(true), false);
   // Safari has them only for calls until now, and not in the Notes app.
   if (myNotes.areApart && found.allNotes.length && !withVideos) askSure(`Show ${many(found.allNotes.length, "note")} in the Notes app too?`, async () => {
     const worked = await myNotes.meetNotes({ back: found.allNotes });
@@ -561,8 +563,8 @@ $("backup-open").onsubmit = (event) => {
 };
 $("back-up").onclick = () => withDrive(() => saveBackup());
 $("bring-back").onclick = () => withDrive(() => bringBack(false));
-$("backup-videos").onclick = async () => {
-  await backup.setVideos(!backup.wantsVideos());
+for (const what of KINDS) $(`save-${what}`).onchange = async ({ target }) => {
+  await backup.setWants(what, target.checked);
   drawBackup();
 };
 $("new-key").onclick = () => { changing = true; say(""); showStep("new"); };

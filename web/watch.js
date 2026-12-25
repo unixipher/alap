@@ -43,7 +43,7 @@ export async function open(recording, title, day, from, gone) {
   $("transcript").querySelector(".found")?.scrollIntoView({ block: "center" });
   askToDelete(false);
   drawTime(from?.at ?? 0);
-  if (recording.noVideo) return void ($("watch-note").textContent = "The video is not on this device. You can bring it back under Backup, if it was saved there.");
+  if (recording.noVideo) return void ($("watch-note").textContent = "The video is not on this device. You can restore it under Backup, if it was saved there.");
   try {
     const whole = await recordings.video(recording);
     if (now !== mine) return;
