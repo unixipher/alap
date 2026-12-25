@@ -2052,16 +2052,16 @@ const NOTES = `<textarea aria-label="Words"></textarea><button onclick="say({ ty
   window.heard = [];
   addEventListener("message", ({ data }) => {
     heard.push(data);
-    if (data.type === "call") say({ type: "written", yes: false });
+    if (data.type === "call") say({ type: "written", unsaved: false });
   });
-  document.querySelector("textarea").oninput = ({ target }) => say({ type: "written", yes: Boolean(target.value) });
+  document.querySelector("textarea").oninput = ({ target }) => say({ type: "written", unsaved: target.value.includes("unsaved") });
   say({ type: "ready" });
 </script>`;
 const showNotes = (context) => context.route("http://localhost:5190/**", (route) => route.fulfill({ contentType: "text/html", body: NOTES }));
 const notesOf = (page) => page.frameLocator("#my-notes iframe:not([hidden])");
 const heardBy = (page) => notesOf(page).locator("body").evaluate(() => heard.map(({ account, ...rest }) => ({ ...rest, owner: account?.owner, locked: account?.key.extractable === false })));
 
-test("your own notes open beside the call, and stay when it ends if you wrote something", async ({ context, request }) => {
+test("your own notes open beside the call and close with it, unless they could not be saved", async ({ context, request }) => {
   await showNotes(context);
   const [asha, link] = await start(context);
   await expect(asha.locator("iframe")).toHaveCount(0); // it loads only when someone wants it
@@ -2087,18 +2087,22 @@ test("your own notes open beside the call, and stay when it ends if you wrote so
   await join(context, asha, link, "Mina Roy");
   await expect.poll(async () => (await heardBy(asha)).findLast(({ type }) => type === "names")?.names).toEqual(["Ravi Das", "Mina Roy"]);
 
-  // Ravi opened the notes and wrote nothing
+  // Ravi's notes are saved, so they close with the call
   await button(ravi, "My notes").click();
-  await expect(notesOf(ravi).getByLabel("Words")).toBeVisible();
+  await notesOf(ravi).getByLabel("Words").fill("Buy a microphone");
   await button(ravi, "End call").click();
   await expect(heading(ravi, /Start a call/)).toBeVisible();
   await expect(ravi.locator("#my-notes")).toBeHidden();
+  await expect(ravi.locator("iframe")).toHaveCount(0);
+
+  // Those of Asha could not be saved
+  await notesOf(asha).getByLabel("Words").fill("unsaved words");
 
   await notesOf(asha).getByRole("button", { name: "Close" }).click();
   await expect(asha.locator("#my-notes")).toBeHidden();
   await button(asha, "End call").click();
   await expect(heading(asha, /Start a call/)).toBeVisible();
-  await expect(notesOf(asha).getByLabel("Words")).toHaveValue("Ask about the budget");
+  await expect(notesOf(asha).getByLabel("Words")).toHaveValue("unsaved words");
   expect((await heardBy(asha)).map(({ type }) => type)).toContain("over");
   await notesOf(asha).getByRole("button", { name: "Close" }).click();
   await expect(asha.locator("#my-notes")).toBeHidden();
@@ -2109,7 +2113,7 @@ test("a logout takes the notes away", async ({ context }) => {
   await showNotes(context);
   const [asha] = await start(context);
   await button(asha, "My notes").click();
-  await notesOf(asha).getByLabel("Words").fill("Buy a bicycle");
+  await notesOf(asha).getByLabel("Words").fill("unsaved bicycle");
   await button(asha, "End call").click();
   await expect(asha.locator("#my-notes")).toBeVisible();
   await asha.locator("#logout").evaluate((button) => button.click()); // the notes cover it, but it may also happen in another tab

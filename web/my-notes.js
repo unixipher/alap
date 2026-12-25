@@ -2,7 +2,7 @@
 //
 // They are another app, Notes, which also has its own address. It opens here in a frame, and only when you want it.
 // We tell it which call this is and give it the key for your notes, so you need not log in there again. The notes
-// themselves never come to us: we hear only whether there are any, to show them when the call is over.
+// themselves never come to us: we hear only if they could not be saved.
 
 import * as chat from "./chat.js";
 import * as recordings from "./recordings.js";
@@ -15,7 +15,7 @@ let frame = null;
 let isReady = false; // before that, it would not hear us
 let context = null; // the call: { room, names, at }
 let inCall = false;
-let hasWords = false;
+let isUnsaved = false; // then closing the notes would lose them
 let patience = 0;
 
 const tell = (message, to = frame) => isReady && to?.contentWindow?.postMessage(message, NOTES);
@@ -35,7 +35,7 @@ export function toggle(open) {
 }
 
 function load() {
-  hasWords = isReady = false;
+  isUnsaved = isReady = false;
   frame = Object.assign(document.createElement("iframe"), { src: NOTES, title: "My notes" });
   $("notes-wait").hidden = false;
   $("notes-text").textContent = "One moment...";
@@ -64,7 +64,7 @@ addEventListener("message", async ({ source, origin, data }) => {
   } else if (data.type === "written") {
     clearTimeout(patience);
     $("notes-wait").hidden = true;
-    hasWords = data.yes === true;
+    isUnsaved = data.unsaved === true;
   } else if (data.type === "close") toggle(false);
 });
 
@@ -83,12 +83,12 @@ export function meet(names) {
   tell({ type: "names", names: context.names });
 }
 
-// If you wrote something, it stays open, so you can download it.
+// The notes close with the call. You find them in the Notes app. Only if they could not be saved, they stay, so you can download them.
 export function end() {
   if (!inCall) return;
   inCall = false;
   tell({ type: "over" });
-  toggle(hasWords);
+  toggle(isUnsaved);
 }
 
 // Someone logged out, so nothing may stay on the page.
