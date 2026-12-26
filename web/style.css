@@ -453,7 +453,11 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 /* A shared screen has the shape of what is shared. */
 .person.main.screen { place-self: center; width: min(100%, (100dvh - 2 * var(--gap) - var(--below, 0rem)) * var(--shape, 1.78)); aspect-ratio: var(--shape, 1.78); border-radius: 1rem; }
 [data-view="strip"] { --below: calc(var(--row) + var(--gap)); }
-.person.off video { visibility: hidden; }
+.person.off :is(video, .painted) { visibility: hidden; }
+/* Your own picture on an iPhone, see own-picture.js. The video must stay on the page, or Safari stops it. */
+.by-hand video { opacity: 0; }
+.painted { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.by-hand:has(.mirror) .painted { transform: scaleX(-1); }
 .person .mirror { transform: scaleX(-1); }
 .person .avatar { display: none; position: absolute; inset: 0 0 1.4rem; margin: auto; width: 4rem; height: 4rem; font-size: 1.5rem; }
 .person.off .avatar { display: grid; }
@@ -576,6 +580,8 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 .person:is(.turning, .starting)::before { backdrop-filter: blur(14px); }
 .cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; filter: blur(10px); scale: 1.06; pointer-events: none; transition: opacity 0.35s; }
 .turning .cover { opacity: 1; z-index: 1; animation: soften 0.25s; }
+.asleep .cover { opacity: 1; transition: none; } /* already there when you come back */
+.off .cover { visibility: hidden; }
 @keyframes soften { from { filter: none; scale: 1; } }
 #flip svg { transition: rotate 0.5s; }
 .turning #flip { opacity: 1; }
@@ -659,6 +665,7 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
   #board-style { grid-row: 3; }
   #board-chosen { grid-row: 2; }
   #board-tools #board-zoom { grid-row: 1; margin: 0; }
+  #board-row[hidden] ~ #board-zoom { justify-self: center; } /* on a phone, which only looks */
   #call.drawing #subtitles { margin-bottom: 10.5rem; }
 }
 /* The same, and a smaller bar, while the chat takes some of the page */
@@ -743,6 +750,8 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 [data-state="talking"].still { cursor: none; }
 [data-state="talking"].still .top:not(:focus-within) > :not(#recording, #translating, #words-needed), /* who records or translates is always there */
 [data-state="talking"].still:not([data-view="grid"]) .bar:not(:focus-within) { opacity: 0; }
+/* The tools of the board stay, so the buttons below them stay too. Otherwise there is a hole. */
+@media (max-width: 72rem) { #call.drawing.still .bar { opacity: 1; } }
 
 @media (max-width: 40rem) {
   #call { --row: 6rem; }
@@ -754,6 +763,7 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
   .bar #open-board { display: none; }
   #call[data-state="talking"] #board-option { display: flex; }
   .drawing #board-tools { padding: 0.5rem 0.5rem 5.2rem; }
+  #board-tools:has(#board-row[hidden]) { gap: 0; }
   #call.drawing #subtitles { margin-bottom: 8.7rem; }
   .bar .circle { --size: 3.1rem; }
   .bar:has(#share:not([hidden])) { gap: 0.3rem; }

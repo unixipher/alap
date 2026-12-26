@@ -94,8 +94,15 @@ export function receive(from, name, { e: changes = [], p: more = [], c: pointer,
     if (points.length % 2 || before + points.length > POINTS * 2 || !points.every(isNumber)) continue;
     one.p.push(...points);
     fit(one);
+    if (!one.s) lookAt(from, ...points.slice(-2), one.g);
   }
-  if (Array.isArray(pointer) && isNumber(pointer[0]) && isNumber(pointer[1])) point(from, name, pointer);
+  if (Array.isArray(pointer) && isNumber(pointer[0]) && isNumber(pointer[1])) {
+    point(from, name, pointer);
+    if (!pointer[3]) lookAt(from, pointer[0], pointer[1], pointer[4]);
+  }
+  // While someone writes, their pointer rests, and the text grows.
+  const text = changes?.length === 1 && things.get(changes[0]?.id);
+  if (text?.t === "text" && !text.s) lookAt(from, text.x + text.w, text.y + text.h, text.g);
   if (Array.isArray(turned) && isPage(turned[0]) && isPage(turned[1])) {
     const [next, all, v, r] = turned;
     pages = Math.max(pages, all, next);
@@ -221,7 +228,10 @@ export function clear() {
   parcels = [];
   pointer = turnedTo = waitingTurn = null;
   view = board = { x: 0, y: 0, zoom: 1 };
-  moves = false;
+  moves = zoomed = false;
+  touched = 0;
+  watched = { from: null, at: 0 };
+  aim = null;
   page = pages = 1;
   turn = { v: 0, r: 0 };
   views.clear();
@@ -570,6 +580,7 @@ export function show(element, screen, may) {
     stopWriting();
     chosen.clear();
     if (host) sized.unobserve(host);
+    aim = null;
     if (!place) board = view;
     if (Boolean(place) !== Boolean(screen)) style.c = screen ? RED : 0; // black is hard to see on many screens
     host = element;
@@ -596,6 +607,7 @@ export function moved() {
 
 export function hide() {
   if (!host) return;
+  aim = null;
   stopWriting();
   finish();
   if (host) sized.unobserve(host);
@@ -606,6 +618,7 @@ export function hide() {
   canvas.width = canvas.height = 0; // frees the picture
   $("board-tools").hidden = true;
 }
+export const whereYouLook = () => view;
 export const picture = () => (host && canvas.width ? canvas : null);
 
 function zoomTo(zoom, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
@@ -621,14 +634,67 @@ function zoomTo(zoom, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
 let moves = false;
 function follow() {
   if (place || moves || !host || !canvas.width || !here().length) return;
+  if (aim || Date.now() - watched.at < STAY) return; // we look at what someone does
   const { left, top, right, bottom } = around(here());
   const [width, height] = [canvas.clientWidth / view.zoom, canvas.clientHeight / view.zoom];
   if (left < view.x || top < view.y || right > view.x + width || bottom > view.y + height) showAll(1);
 }
 
+// The board goes to where someone else draws, writes or points. A phone shows only a small part of it, so there it always
+// does, and near enough to read. On a computer, only until you draw or move the board yourself.
+const REST = 4000; // after you moved the board, it stays
+const ONE = 1500; // when several people draw, we stay with one of them
+const BELOW = 130; // the buttons are there
+const NEAR = 620; // this much of the board fits on a phone
+let watched = { from: null, at: 0 };
+let touched = 0;
+let zoomed = false; // you chose how big things are
+let aim = null; // where the view goes
+
+function lookAt(from, x, y, on = 1) {
+  if (place || !host || !canvas.width || on !== page || (moves && !onlyLook) || hand || writing || pinch) return;
+  const now = Date.now();
+  if (now - touched < REST || (watched.from !== from && now - watched.at < ONE)) return;
+  watched = { from, at: now };
+  const [width, height] = [canvas.clientWidth, Math.max(canvas.clientHeight - BELOW, 100)];
+  const to = aim ?? view;
+  const zoom = onlyLook && !zoomed ? Math.max(to.zoom, Math.min(1, width / NEAR)) : to.zoom;
+  const [across, down] = [((x - to.x) * zoom) / width, ((y - to.y) * zoom) / height];
+  // It moves only when they get near the edge, so it is calm while you read.
+  if (zoom === to.zoom && across > 0.12 && across < 0.88 && down > 0.12 && down < 0.88) return;
+  const isGoing = Boolean(aim);
+  aim = { zoom, x: x - width / 2 / zoom, y: y - height / 2 / zoom };
+  if (host.ownerDocument.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) arrive();
+  else if (!isGoing) glide(performance.now());
+}
+function arrive() {
+  view = aim ?? view;
+  aim = null;
+  drawTools();
+  draw();
+}
+function glide(before) {
+  host?.ownerDocument.defaultView.requestAnimationFrame((now) => {
+    if (!aim) return;
+    const part = 1 - Math.exp(-Math.min(now - before, 100) / 110);
+    const far = Math.max(Math.abs(aim.x - view.x), Math.abs(aim.y - view.y)) * aim.zoom;
+    if (far < 0.5 && Math.abs(aim.zoom - view.zoom) < 0.002) return arrive();
+    view = Object.fromEntries(["x", "y", "zoom"].map((one) => [one, view[one] + (aim[one] - view[one]) * part]));
+    draw();
+    glide(now);
+  });
+}
+// You move the board yourself
+function takeOver() {
+  moves = true;
+  touched = Date.now();
+  aim = null;
+}
+
 function showAll(most = 1.5) {
   const all = here();
   if (place) return;
+  aim = null;
   if (!all.length) view = { x: 0, y: 0, zoom: 1 };
   else {
     const { left, top, right, bottom } = around(all);
@@ -653,6 +719,7 @@ const views = new Map(); // page -> where you were on it
 function goTo(next) {
   if (hand || writing) return (waitingTurn = next);
   waitingTurn = null;
+  aim = null;
   pages = Math.max(pages, next);
   if (next === page) return drawTools();
   const now = place ? board : view;
@@ -862,7 +929,7 @@ let pointAt = null; // where you are, for the others
 canvas.onpointerdown = (event) => {
   if (!active || event.button === 2) return;
   event.preventDefault();
-  moves = true;
+  takeOver();
   canvas.setPointerCapture(event.pointerId);
   if (event.pointerType === "pen") {
     hasPen = true;
@@ -892,12 +959,14 @@ canvas.onpointerdown = (event) => {
 };
 canvas.onpointermove = (event) => {
   if (!active || (hand && event.pointerId !== owner && !pinch)) return;
+  if (onlyLook && (hand || pinch)) takeOver(); // the time starts anew
   if (fingers.has(event.pointerId)) fingers.set(event.pointerId, [event.clientX, event.clientY]);
   if (pinch && fingers.size === 2) {
     const [[ax, ay], [bx, by]] = [...fingers.values()];
     const [x, y] = [(ax + bx) / 2, (ay + by) / 2];
     view = { ...view, x: view.x - (x - pinch.x) / view.zoom, y: view.y - (y - pinch.y) / view.zoom };
     Object.assign(pinch, { x, y });
+    zoomed = true;
     const { left, top } = canvas.getBoundingClientRect();
     return zoomTo(pinch.zoom * (Math.hypot(ax - bx, ay - by) / pinch.far), x - left, y - top);
   }
@@ -943,7 +1012,7 @@ function drop() {
 canvas.onwheel = (event) => {
   if (!active || place) return;
   event.preventDefault();
-  moves = true;
+  takeOver();
   if (event.ctrlKey || event.metaKey) {
     const { left, top } = canvas.getBoundingClientRect();
     return zoomTo(view.zoom * Math.exp(-event.deltaY / 200), event.clientX - left, event.clientY - top);
@@ -1178,11 +1247,12 @@ export function start(sendIt, onChange, look) {
   $("board-delete").onclick = () => { eraseChosen(); draw(); };
   $("board-clear").onclick = () => { here().forEach(erase); chosen.clear(); finish(); draw(); }; // undo brings it back
   $("board-save").onclick = save;
-  $("board-in").onclick = () => (moves = true) && zoomTo(view.zoom * 1.25);
-  $("board-out").onclick = () => (moves = true) && zoomTo(view.zoom / 1.25);
+  const zoomBy = (size) => () => { takeOver(); zoomed = true; zoomTo(view.zoom * size); };
+  $("board-in").onclick = zoomBy(1.25);
+  $("board-out").onclick = zoomBy(1 / 1.25);
   $("board-before").onclick = () => turnTo(page - 1);
   $("board-next").onclick = () => turnTo(page + 1);
   $("board-new").onclick = addPage;
-  $("board-all").onclick = () => showAll();
+  $("board-all").onclick = () => { touched = Date.now(); zoomed = true; showAll(); };
   setTool(look ? "hand" : "pen");
 }

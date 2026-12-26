@@ -2196,3 +2196,78 @@ test("on a phone, the top stays in one row, a recording gets short, and your pic
   await expect.poll(() => lila.evaluate(() => document.getElementById("mine").style.cssText.replace(/\s/g, "")), { timeout: 15_000 }).toBe("");
   await Promise.all(people.map((person) => person.close()));
 });
+
+test("on an iPhone, your picture always fills its box, and the bar of the whiteboard is in the middle", async ({ browser }) => {
+  const iPhone = { viewport: { width: 393, height: 665 }, screen: { width: 393, height: 852 }, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1" };
+  const people = await Promise.all([{ viewport: { width: 1280, height: 720 } }, iPhone].map((options) => browser.newContext(options)));
+  for (const person of people) await person.route("**/login.js", (route) => route.fulfill({ contentType: "text/javascript", body: fake }));
+  await people[1].addInitScript(() => { window.GestureEvent ??= class {}; });
+  const [asha, link] = await start(people[0], "Sara Sen");
+  const omar = await open(people[1], "Omar Roy", link);
+  await button(omar, "Join the call").click();
+  await button(asha, "Allow Omar Roy").click();
+  await videoMoves(main(omar));
+
+  // Safari may put the video anywhere. What you see is painted, and moves, also after you come back.
+  const look = () => omar.evaluate(() => document.querySelector("#you .painted").toDataURL("image/jpeg", 0.3));
+  const moves = async () => { const before = await look(); await expect.poll(look).not.toBe(before); };
+  await moves();
+  // It stays soft until the camera answers. A phone mutes it while you are away.
+  const away = (isAway, isMuted) => omar.evaluate(([isAway, isMuted]) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => isAway });
+    Object.defineProperty(document.getElementById("mine").srcObject.getVideoTracks()[0], "muted", { configurable: true, get: () => isMuted });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, [isAway, isMuted]);
+  const soft = omar.locator("#you .cover");
+  await expect(soft).toHaveCount(0);
+  await away(true, true);
+  await expect(soft).toHaveCSS("opacity", "1");
+  await away(false, true);
+  await omar.waitForTimeout(2500);
+  await expect(soft).toHaveCSS("opacity", "1");
+  await omar.evaluate(() => { delete document.getElementById("mine").srcObject.getVideoTracks()[0].muted; });
+  await expect(soft).toHaveCount(0);
+  await moves();
+  const place = (selector) => omar.evaluate((selector) => document.querySelector(selector).getBoundingClientRect().toJSON(), selector);
+  expect(await place("#you .painted")).toEqual(await place("#you"));
+  await button(omar, "Turn camera off").click();
+  await expect(omar.locator("#you .painted")).toBeHidden();
+  await button(omar, "Turn camera on").click();
+  await expect(omar.locator("#you .painted")).toBeVisible();
+  await moves();
+
+  await button(asha, "Whiteboard").click();
+  await expect(canvas(omar)).toBeVisible();
+  await expect(omar.locator("#board-row")).toBeHidden(); // a phone only looks
+  await expect(omar.locator("#call")).toHaveClass(/still/, { timeout: 10_000 });
+  await expect(omar.locator(".bar")).toHaveCSS("opacity", "1");
+  const [zoom, bar] = [await place("#board-zoom"), await place(".bar")];
+  expect(zoom.left + zoom.width / 2).toBeCloseTo(393 / 2, 0);
+  expect(bar.top - zoom.bottom).toBeGreaterThanOrEqual(0);
+  expect(bar.top - zoom.bottom).toBeLessThan(20);
+
+  // The board goes to where someone draws. The phone sees the end of the line, above the buttons.
+  const seen = () => omar.evaluate(async () => {
+    const board = await import("/board.js");
+    const [x, y] = board.everything().filter(({ t }) => t === "pen").at(-1).p.slice(-2);
+    const { x: left, y: top, zoom } = board.whereYouLook();
+    return { x: (x - left) * zoom, y: (y - top) * zoom, zoom };
+  });
+  const isInView = async () => { const { x, y } = await seen(); return x > 20 && x < 353 && y > 20 && y < 420; };
+  await pull(asha, [1000, 60], [1150, 380], 25);
+  await expect.poll(isInView).toBe(true);
+  expect((await seen()).zoom).toBeGreaterThan(0.5); // big enough to read
+  await pull(asha, [80, 450], [160, 500], 25);
+  await expect.poll(isInView).toBe(true);
+
+  // After you move it yourself, it stays for a moment, and then goes on.
+  await button(omar, "Bigger").click();
+  const { zoom: chosen } = await seen();
+  await pull(asha, [1000, 60], [1150, 100], 25);
+  expect(await isInView()).toBe(false);
+  await omar.waitForTimeout(4200);
+  await pull(asha, [900, 60], [1100, 100], 25);
+  await expect.poll(isInView).toBe(true);
+  expect((await seen()).zoom).toBeCloseTo(chosen, 2);
+  await Promise.all(people.map((person) => person.close()));
+});

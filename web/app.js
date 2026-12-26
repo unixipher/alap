@@ -8,6 +8,7 @@ import { Call, openCamera, SLOTS } from "./call.js";
 import { Captions, captionsAreHere } from "./captions.js";
 import * as chat from "./chat.js";
 import * as myNotes from "./my-notes.js";
+import * as ownPicture from "./own-picture.js";
 import { initials, paint } from "./paint.js";
 import * as account from "./login.js";
 import * as backup from "./backup.js";
@@ -748,6 +749,7 @@ function followShape(element) {
   };
 }
 followShape($("you"));
+const painted = ownPicture.isNeeded() ? ownPicture.paint($("mine")) : null;
 
 // The places of the other people. They stay the same during the whole call.
 const slots = Array.from({ length: SLOTS }, () => {
@@ -1089,6 +1091,7 @@ function drawButtons() {
   if (mine.srcObject?.getVideoTracks()[0] !== picture) {
     mine.srcObject = picture ? new MediaStream([picture]) : null;
     if (picture && isPhone) picture.onunmute = refreshMine; // the camera may come back later than the page
+    painted?.again();
   }
 }
 
@@ -1113,18 +1116,19 @@ whenPressed($("camera"), async () => {
 // Your last picture stays, soft, until the camera has a new one.
 let cover = null;
 function keepPicture() {
-  const mine = $("mine");
-  if (!mine.videoWidth) return;
+  const mine = painted?.picture ?? $("mine");
+  const [width, height] = [mine.videoWidth ?? mine.width, mine.videoHeight ?? mine.height];
+  if (!width) return;
   cover?.remove();
   cover = Object.assign(document.createElement("canvas"), { className: "cover", width: 240 });
-  cover.height = Math.round((240 * mine.videoHeight) / mine.videoWidth);
+  cover.height = Math.round((240 * height) / width);
   const draw = cover.getContext("2d");
-  if (mine.classList.contains("mirror")) {
+  if ($("mine").classList.contains("mirror")) {
     draw.translate(240, 0);
     draw.scale(-1, 1);
   }
   draw.drawImage(mine, 0, 0, 240, cover.height);
-  mine.after(cover);
+  mine.after(cover); // below your name and the buttons
 }
 
 const newPicture = (video) => new Promise((done) => {
@@ -1132,7 +1136,7 @@ const newPicture = (video) => new Promise((done) => {
   setTimeout(done, 1500);
 });
 
-const painted = () => new Promise((done) => {
+const nextPaint = () => new Promise((done) => {
   requestAnimationFrame(() => requestAnimationFrame(done));
   setTimeout(done, 200); // nothing gets painted while the page is hidden
 });
@@ -1141,23 +1145,63 @@ const painted = () => new Promise((done) => {
 // So the video gets a new place on the page, and moves a little.
 async function settle(video) {
   await newPicture(video);
+  if (painted) return; // see own-picture.js
   video.style.display = "none";
   video.getBoundingClientRect(); // now, before anyone sees it
   video.style.display = "";
   if (video.paused && video.srcObject) video.play().catch(() => {});
   video.style.scale = "1.001";
-  await painted();
+  await nextPaint();
   video.style.scale = "";
-  await painted();
+  await nextPaint();
+}
+
+// The camera of a phone needs a moment, and until then there is nothing, or something old. It answers when it is not
+// muted any more, and several new pictures came.
+const pictures = (video, count) => new Promise((done) => {
+  const timer = setTimeout(() => done(false), 1000);
+  const next = () => (count-- ? video.requestVideoFrameCallback(next) : (clearTimeout(timer), done(true)));
+  video.requestVideoFrameCallback ? next() : done(true);
+});
+async function cameraAnswers(isWanted) {
+  while (isWanted() && call?.camera) {
+    const [track] = $("mine").srcObject?.getVideoTracks() ?? [];
+    if (track && !track.muted && (await pictures($("mine"), 3))) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
+// While you are away, your last picture stays, soft, until the camera answers again.
+let waking = 0;
+function fallAsleep() {
+  waking++;
+  if (!call?.camera || call.screen || small) return;
+  if (!$("you").classList.contains("asleep")) keepPicture();
+  $("you").classList.add("asleep");
+}
+async function wakeUp() {
+  const turn = ++waking;
+  const isNow = () => turn === waking && !document.hidden;
+  await cameraAnswers(isNow);
+  if (!isNow()) return;
+  $("you").classList.remove("asleep");
+  const old = cover;
+  setTimeout(() => {
+    if ($("you").matches(".asleep, .turning") || cover !== old) return;
+    old?.remove();
+    cover = null;
+  }, 400);
 }
 
 async function softly(change) {
   const old = cover;
   $("you").classList.add("turning");
   try {
-    await painted(); // cover it first, as the picture is gone when the camera stops
+    await nextPaint(); // cover it first, as the picture is gone when the camera stops
     await change();
     if (call?.camera) await settle($("mine"));
+    const latest = Date.now() + 10_000;
+    if (isPhone) await cameraAnswers(() => Date.now() < latest);
   } finally {
     $("you").classList.remove("turning");
     setTimeout(() => {
@@ -2027,6 +2071,7 @@ function refreshMine() {
   const [track] = mine.srcObject?.getVideoTracks() ?? [];
   if (document.hidden || small || !track) return;
   mine.srcObject = new MediaStream([track]);
+  if (painted) return painted.again();
   mine.play().catch(() => {});
   // The camera may turn its picture a moment after the first one comes.
   clearInterval(settling);
@@ -2039,9 +2084,17 @@ function refreshMine() {
 }
 const isPhone = matchMedia("(pointer: coarse)").matches;
 if (isPhone) $("mine").addEventListener("resize", () => settle($("mine"))); // also when you turn the phone
-addEventListener("pageshow", ({ persisted }) => isPhone && persisted && refreshMine());
+addEventListener("pageshow", ({ persisted }) => {
+  if (!isPhone || !persisted) return;
+  refreshMine();
+  wakeUp();
+});
 document.addEventListener("visibilitychange", () => {
-  if (isPhone) refreshMine();
+  if (isPhone && document.hidden) fallAsleep();
+  else if (isPhone) {
+    refreshMine();
+    wakeUp();
+  }
   if (!document.hidden && openedItself) stopFloating();
 });
 
