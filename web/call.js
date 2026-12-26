@@ -151,6 +151,7 @@ export class Call {
     this.screen = null;
     this.peer = null;
     this.talking = Promise.resolve();
+    this.heard = new WeakMap(); // the sum of all sound of each line, see loudness
     this.saving = "off"; // or "voice" for no video, or "text" for no sound either
     this.lock = new Lock((to, data) => this.on.secret(to, data));
   }
@@ -205,6 +206,7 @@ export class Call {
     if (peer !== this.peer) throw new Error("The call is over");
     this.lock.onSender(this.soundLine.sender, false);
     for (const { sender } of [this.full, this.small]) this.lock.onSender(sender, true);
+    this.ears = [...slots.keys()].filter(({ receiver }) => receiver.track.kind === "audio").map(({ receiver }) => receiver);
     for (const [{ receiver }, slot] of slots) this.lock.onReceiver(receiver, receiver.track.kind === "video", slot);
 
     peer.ontrack = ({ transceiver, track }) => this.on.track(slots.get(transceiver), track);
@@ -343,6 +345,20 @@ export class Call {
     if (time < this.freeTime + QUEUE || performance.now() - this.limitSince < 2_500) return;
     this.limit = Math.max(SLOW_VIDEO, Math.min(this.limit, this.rate, SIZES[2].most) * 0.7);
     this.limitSince = performance.now();
+  }
+
+  // How loud somebody is right now, from 0 to 1. Without a place, that is you.
+  async loudness(place) {
+    const line = place === undefined ? this.soundLine?.sender : this.ears?.[place];
+    if (!line) return 0;
+    for (const { type, kind, audioLevel = 0, totalAudioEnergy } of (await line.getStats()).values()) {
+      if (kind !== "audio" || (type !== "inbound-rtp" && type !== "media-source")) continue;
+      // When no sound comes at all, browsers repeat the last level. The sum of all sound stands still then.
+      const before = this.heard.get(line);
+      this.heard.set(line, totalAudioEnergy);
+      return totalAudioEnergy !== undefined && totalAudioEnergy === before ? 0 : audioLevel;
+    }
+    return 0;
   }
 
   async fitVoice(rate) {

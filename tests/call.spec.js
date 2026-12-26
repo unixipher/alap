@@ -1118,6 +1118,34 @@ const speak = async (page, words) => {
 };
 const captionWorkers = (page) => page.workers().filter((worker) => worker.url().includes("captions"));
 
+test("a ring around the initials shows who speaks, only without video and only while they speak", async ({ context }) => {
+  test.skip(process.platform !== "darwin", "The voice comes from macOS");
+  test.setTimeout(60_000);
+  const [asha, link] = await start(context, "Nora Sen");
+  const lila = await context.newPage();
+  await speak(lila, "Can you share your screen please?");
+  await lila.goto(`${link}?as=Lila Sen`);
+  await button(lila, "Join the call").click();
+  await button(asha, "Allow Lila Sen").click();
+  await videoMoves(main(asha));
+  const seen = asha.locator(".person.main");
+  await asha.waitForTimeout(3000); // she speaks at least once in this time
+  await expect(seen).not.toHaveClass(/speaking/); // the video shows it already
+
+  await button(lila, "Turn camera off").click();
+  for (const person of [seen, lila.locator("#you")]) { // the others see it, and she does too
+    await expect(person).toHaveClass(/speaking/, { timeout: 15_000 });
+    await expect(person).not.toHaveClass(/speaking/, { timeout: 15_000 }); // a break of 2.5 seconds
+    await expect(person).toHaveClass(/speaking/, { timeout: 15_000 });
+  }
+  expect(await seen.locator(".avatar").evaluate((avatar) => getComputedStyle(avatar).boxShadow)).not.toBe("none");
+
+  await button(lila, "Mute").click();
+  for (const person of [seen, lila.locator("#you")]) await expect(person).not.toHaveClass(/speaking/);
+  await asha.waitForTimeout(4000);
+  await expect(seen).not.toHaveClass(/speaking/);
+});
+
 test("captions show who says what, and leave nothing behind when they are off", async ({ context }) => {
   test.skip(process.platform !== "darwin", "The voice comes from macOS");
   test.setTimeout(90_000);

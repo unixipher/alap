@@ -460,7 +460,12 @@ body[data-page]:not([data-page="login"]) footer { display: none; }
 .by-hand:has(.mirror) .painted { transform: scaleX(-1); }
 .person .mirror { transform: scaleX(-1); }
 .person .avatar { display: none; position: absolute; inset: 0 0 1.4rem; margin: auto; width: 4rem; height: 4rem; font-size: 1.5rem; }
-.person.off .avatar { display: grid; }
+.person.off .avatar { display: grid; transition: box-shadow 0.15s; }
+/* Who speaks, see showVoices in app.js: a green ring, and around it a soft one that grows with the voice. */
+.person.speaking .avatar {
+  box-shadow: 0 0 0 0.06em var(--empty), 0 0 0 0.16em var(--green),
+    0 0 0 calc(0.2em + var(--loud, 0) * 0.45em) color-mix(in srgb, var(--green) 30%, transparent);
+}
 .person .pill { position: absolute; left: 50%; bottom: 0.6rem; translate: -50%; display: block; max-width: calc(100% - 1.2rem); padding: 0.15rem 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; }
 /* In the middle of the picture. With the camera off, it sits on the edge of the initials instead. */
 .badge { --at: 0rem; display: none; place-items: center; position: absolute; inset: 0; margin: auto; translate: var(--at) var(--at); width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--red); color: #fff; }

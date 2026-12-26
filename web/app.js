@@ -760,9 +760,40 @@ const slots = Array.from({ length: SLOTS }, () => {
   return { element, stream: new MediaStream(), name: "" };
 });
 
+// ---------- who speaks ----------
+
+// Without video you cannot see who speaks, so a ring around their initials shows it. It grows with the voice.
+const VOICE = 0.01; // quieter than this is only noise
+const BREATH = 600; // the ring stays for the short breaks between words, in ms
+let listening = 0;
+
+async function showVoices() {
+  const now = performance.now();
+  await Promise.all([$("you"), ...slots.map(({ element }) => element)].map(async (element, n) => {
+    const { classList, style } = element;
+    const canSpeak = () => call && !element.hidden && classList.contains("off") && !classList.contains("muted");
+    const loud = canSpeak() ? await call.loudness(n ? n - 1 : undefined).catch(() => 0) : 0;
+    if (!canSpeak()) return classList.remove("speaking");
+    if (loud > VOICE) {
+      element.spoke = now;
+      classList.add("speaking");
+    } else if (!(now - element.spoke < BREATH)) classList.remove("speaking");
+    // Ears hear steps, not numbers: from a whisper to a loud voice
+    style.setProperty("--loud", Math.min(1, Math.max(0, 1 + Math.log10(Math.max(loud, 0.001) / 0.3) / 1.5)).toFixed(2));
+  }));
+}
+
+function listen(on) {
+  if (on === Boolean(listening)) return;
+  clearInterval(listening);
+  listening = on && setInterval(() => (!document.hidden || small) && showVoices(), 150);
+  if (!on) for (const element of [$("you"), ...slots.map(({ element }) => element)]) element.classList.remove("speaking");
+}
+
 // "asking" until you are let in, "waiting" while you are alone, "connecting", or "talking"
 function setState(state) {
   $("call").dataset.state = state;
+  listen(state === "talking");
   if (state === "talking") return;
   $("call").classList.remove("still");
   $("call").dataset.others = 0;
@@ -1049,6 +1080,7 @@ function leave() {
   globalThis.speechSynthesis?.cancel();
   forgetBreakouts();
   clearInterval(clock);
+  listen(false);
   since = 0;
   toggleMenu(false);
   stopFloating();
