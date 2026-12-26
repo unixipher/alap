@@ -39,12 +39,12 @@ const GROW = 10_000; // so long the browser may take to find out that there is m
 const TRY = 4_000;
 const PATIENCE = 5_000;
 
-const CAMERA = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } };
+const CAMERA = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } };
 // Our noise filter and the one of the browser would spoil each other.
 // The echo protection takes what your speakers play out of your microphone, so it is always on. Do not ask for the
 // newer "all": the browser agrees, and then ends the microphone where it cannot listen to the whole computer.
 const soundFor = (quiet) => ({ echoCancellation: true, noiseSuppression: !quiet, autoGainControl: true });
-const SCREEN = { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } };
+const SCREEN = { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 15, max: 30 } };
 // The sound of a tab goes with it, but never the sound of the call, or people would hear themselves.
 const SHARE = {
   video: SCREEN,
@@ -55,11 +55,17 @@ const SHARE = {
 
 // Your video goes out once, in full size. Only when there are more people, the smaller sizes are made too.
 // `needs` is the internet speed for a size, and `most` lets it use what is there when a bigger one does not fit.
+// More than this looks hardly better, but fills the line, and then the voices wait in the queue too. The numbers are
+// near those of LiveKit, which many calls run on.
 const SIZES = [
-  { rid: "q", needs: 0, scaleResolutionDownBy: 4, maxBitrate: 250_000, most: 700_000, maxFramerate: 30 },
-  { rid: "h", needs: 550_000, scaleResolutionDownBy: 2, maxBitrate: 2_500_000, most: 3_000_000, maxFramerate: 60 },
-  { rid: "f", needs: 2_200_000, scaleResolutionDownBy: 1, maxBitrate: 12_000_000, most: 12_000_000, maxFramerate: 60 },
+  { rid: "q", needs: 0, scaleResolutionDownBy: 4, maxBitrate: 200_000, most: 400_000, maxFramerate: 20 },
+  { rid: "h", needs: 450_000, scaleResolutionDownBy: 2, maxBitrate: 800_000, most: 1_500_000, maxFramerate: 30 },
+  { rid: "f", needs: 1_700_000, scaleResolutionDownBy: 1, maxBitrate: 3_000_000, most: 3_000_000, maxFramerate: 30 },
 ];
+
+// When packets need this much longer than on the free line, they wait in a queue, so video gets less at once.
+const QUEUE = 0.12; // seconds
+const LEAST_SCREEN = 300_000; // or nobody can read it
 const settingsOf = ({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate }) =>
   ({ rid, scaleResolutionDownBy, maxBitrate, maxFramerate, active: false });
 
@@ -97,6 +103,11 @@ function fitSound(sdp, size) {
     .replace(new RegExp(`^(a=fmtp:${opus} .*)\r\n`, "m"), `$1;usedtx=1\r\na=ptime:${SOUND[size].time}\r\n`);
   return parts.join("");
 }
+
+// Browsers first think that there is almost no internet, and take 20 seconds to find out the truth. On a line that seems
+// good, they start with this many kbit/s. Only once, or it would fill a line that got slow later.
+const START = 1000;
+const startFast = (sdp) => sdp.replace(/^(a=fmtp:\d+ .*packetization-mode=.*)\r\n/gm, `$1;x-google-start-bitrate=${START}\r\n`);
 
 // Asks for the camera and microphone. Without a camera, the call uses sound only.
 export async function openCamera() {
@@ -170,6 +181,7 @@ export class Call {
     this.noVideo = NO_VIDEO;
     this.tooSlowSince = 0;
     this.few = 0;
+    this.freeTime = Infinity; // how long a packet needs to the server and back when nothing waits
     this.soundSize = guess < SOUND[2].below ? 2 : guess < SOUND[1].below ? 1 : 0;
     this.soundWanted = 0; // what the one with the slowest internet needs
     this.soundRate = SOUND[0].rate;
@@ -229,7 +241,8 @@ export class Call {
     return this.describe(async (peer) => {
       if (peer.signalingState !== "have-local-offer" || number !== this.number) return;
       if (!number) this.loseAfter(CONNECT_LIMIT);
-      await peer.setRemoteDescription({ type: "answer", sdp: fitSound(sdp, this.soundSize) });
+      const fitting = fitSound(sdp, this.soundSize);
+      await peer.setRemoteDescription({ type: "answer", sdp: this.speed === Infinity && !this.worked ? startFast(fitting) : fitting });
       this.answer = sdp;
       this.setAnswered();
     });
@@ -313,12 +326,23 @@ export class Call {
       const isStuck = this.broken || (path?.currentRoundTripTime > STUCK && rate < 500_000);
       if (isStuck) rate = Math.min(rate, STUCK_RATE);
       this.rate = rate;
+      if (!isStuck) this.easeOff(path);
       if (isStuck) this.few = 1; // do not wait
       await this.fitVideo(rate);
       await this.fitVoice(rate);
       this.listenForWeak(stats);
     });
     return this.changing;
+  }
+
+  // The first sign of a full line is that packets take longer. Browsers wait for more signs, and the voices suffer.
+  easeOff(path) {
+    const time = path?.currentRoundTripTime;
+    if (!time) return;
+    this.freeTime = Math.min(time, this.freeTime * 1.01); // another network may be slower
+    if (time < this.freeTime + QUEUE || performance.now() - this.limitSince < 2_500) return;
+    this.limit = Math.max(SLOW_VIDEO, Math.min(this.limit, this.rate, SIZES[2].most) * 0.7);
+    this.limitSince = performance.now();
   }
 
   async fitVoice(rate) {
@@ -418,7 +442,8 @@ export class Call {
       });
     }
     this.growLimit(rate);
-    if (!this.screen) for (const size of [...full, ...small]) size.maxBitrate = Math.min(size.maxBitrate, this.limit);
+    const limit = this.screen ? Math.max(this.limit, LEAST_SCREEN) : this.limit;
+    for (const size of [...full, ...small]) size.maxBitrate = Math.min(size.maxBitrate, limit);
     await this.make(this.full, full);
     await this.make(this.small, small);
   }
@@ -433,7 +458,7 @@ export class Call {
   growLimit(rate) {
     if (this.limit === Infinity || this.tooSlow || performance.now() - this.limitSince < GROW / 2) return;
     if (rate < this.limit * 1.15) return;
-    this.limit = this.limit > 600_000 ? Infinity : this.limit * 1.5;
+    this.limit = this.limit >= SIZES[2].most ? Infinity : this.limit * 1.5;
     this.limitSince = performance.now();
   }
 
@@ -469,10 +494,10 @@ export class Call {
     const { sender } = line;
     const picture = sizes.length ? this.picture : null;
     if (sender.track !== picture) await sender.replaceTrack(picture);
-    const sent = JSON.stringify(sizes);
+    const sent = JSON.stringify([sizes, Boolean(this.screen)]);
     if (sent === line.sent) return;
-    // Keep the size and speed, and make the picture softer. The second choice is for browsers that do not know the first.
-    for (const degradationPreference of ["maintain-framerate-and-resolution", "maintain-framerate"]) {
+    // When there is too little, a screen stays sharp, and a face keeps moving.
+    for (const degradationPreference of [this.screen ? "maintain-resolution" : "maintain-framerate", "balanced"]) {
       const settings = { ...sender.getParameters(), degradationPreference };
       settings.encodings.forEach((encoding, n) => {
         const size = line === this.full ? sizes[0] : sizes.find(({ rid }) => rid === (encoding.rid ?? SIZES[n].rid));

@@ -76,7 +76,8 @@ test("start, let someone in, talk, leave and come back", async ({ context }) => 
 
   const ravi = await join(context, asha, link, "Ravi Das");
   await videoMoves(main(asha));
-  await expect.poll(() => main(ravi).evaluate((v) => `${v.videoWidth}x${v.videoHeight}`)).toBe("1920x1080");
+  // It starts small and grows, so that a slow line is never full.
+  await expect.poll(() => main(ravi).evaluate((v) => `${v.videoWidth}x${v.videoHeight}`), { timeout: 30_000 }).toBe("1920x1080");
   // Sound arrives
   await expect.poll(() => main(ravi).evaluate(async (v) => {
     const audio = new AudioContext();

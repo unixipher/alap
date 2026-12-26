@@ -35,19 +35,19 @@ use crate::{
 /// Quarter, half and full size.
 const LAYERS: [&str; 3] = ["q", "h", "f"];
 /// The least that each layer needs in bit/s to look good and move smoothly.
-const LEAST_RATE: [f64; 3] = [120e3, 500e3, 2.2e6];
-/// The most that each layer may use.
-const MOST_RATE: [f64; 3] = [250e3, 2.5e6, 12e6];
+const LEAST_RATE: [f64; 3] = [120e3, 400e3, 1.7e6];
+/// The most that each layer may use. More looks hardly better, but fills the line, and then the voices wait too.
+const MOST_RATE: [f64; 3] = [200e3, 800e3, 3e6];
 /// What the sound of one person needs, with everything around it.
 const SOUND_RATE: f64 = 50e3;
 const SMALL_SOUND_RATE: f64 = 25e3;
 /// What we would like to have for the big picture.
-const BEST_RATE: f64 = 14e6;
+const BEST_RATE: f64 = 3.6e6;
 /// The most we would like to have for everything together.
-const MOST_WISH: f64 = 25e6;
+const MOST_WISH: f64 = 8e6;
 
 /// With this speed, video works well and we stop testing for more.
-const PROVEN_RATE: f64 = 3e6;
+const PROVEN_RATE: f64 = 1.5e6;
 /// The speed we assume when we try the video again.
 const RETRY_RATE: f64 = 400e3;
 
@@ -183,6 +183,7 @@ struct Member {
     slots: Vec<Slot>,
     main: Option<u64>,
     can_receive: f64,
+    speed_before: f64, // when they turned the video off to save data
     paused: Option<Instant>,
     retry: Duration,
     slow: bool,
@@ -339,6 +340,16 @@ impl Media {
             Command::Enter { room, entry } => self.enter(room, entry),
             Command::State { connection, state } => {
                 let Some(member) = self.members.get_mut(&connection) else { return };
+                // Without video we send so little that our guess of the speed sinks. So go on from the one before.
+                match (member.state.saving, state.saving) {
+                    (Saving::Off, Saving::Off) => {}
+                    (Saving::Off, _) => member.speed_before = member.can_receive,
+                    (_, Saving::Off) if member.speed_before > member.can_receive => {
+                        member.can_receive = member.speed_before.min(PROVEN_RATE);
+                        member.rtc.bwe().reset(Bitrate::bps(member.can_receive as u64));
+                    }
+                    _ => {}
+                }
                 member.state = state;
                 let room = member.room.clone();
                 self.settle(&room);
@@ -409,6 +420,7 @@ impl Media {
             slots: vec![],
             main: None,
             can_receive: first_rate,
+            speed_before: 0.0,
             paused: None,
             retry: if slow { SLOW_RETRY } else { RETRY },
             slow,
@@ -885,8 +897,8 @@ mod tests {
         };
         assert_eq!(share(0.3e6, &[None], false), [Some((2, 0.3e6))]);
         assert_eq!(share(0.05e6, &[Some(2)], false), [None]); // sound only
-        assert_eq!(layers(2.4e6, &[None; 2], false), [Some(1), Some(0)]);
-        assert_eq!(layers(2.4e6, &[Some(2), Some(0)], false), [Some(2), Some(0)]); // stays when it is almost enough
+        assert_eq!(layers(1.9e6, &[None; 2], false), [Some(1), Some(0)]);
+        assert_eq!(layers(1.9e6, &[Some(2), Some(0)], false), [Some(2), Some(0)]); // stays when it is almost enough
         assert_eq!(layers(0.2e6, &[None; 3], true), [Some(0), None, None]);
         assert_eq!(layers(2e6, &[None; 3], true), [Some(1); 3]);
         assert_eq!(layers(20e6, &[None; 3], true), [Some(2), Some(1), Some(1)]);
