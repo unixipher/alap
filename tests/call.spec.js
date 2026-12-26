@@ -1379,7 +1379,9 @@ test("everyone draws on the same whiteboard", async ({ context }) => {
   await ravi.keyboard.type("Hello Asha");
   await ravi.keyboard.press("Escape");
   for (const page of [asha, ravi]) await expect.poll(() => kinds(page)).toBe("arrow,pen,rect,text");
-  await expect.poll(async () => JSON.stringify(await drawn(asha))).toBe(JSON.stringify(await drawn(ravi)));
+  // Things may arrive in another order. The board sorts them by itself.
+  const board = async (page) => JSON.stringify((await drawn(page)).sort((a, b) => (a.id < b.id ? -1 : 1)));
+  await expect.poll(() => board(asha)).toBe(await board(ravi));
 
   // Someone who comes later sees all of it
   const mina = await open(context, "Mina Roy", link);

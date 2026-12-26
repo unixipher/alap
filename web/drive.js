@@ -1,5 +1,12 @@
 // The hidden folder for Alap in someone's own Google Drive. The browser talks to Google itself, so nothing of this goes
 // through our server. We may only see this one folder, and nothing else in the Drive.
+//
+// Google gives access for an hour. Our server can renew it, with a lasting permission that it locked and that only this
+// browser keeps. See server/src/drive.rs. Without that, people say yes each time.
+
+import { token } from "./login.js";
+import { owner, readMine, writeMine } from "./recordings.js";
+import { setting } from "./summary.js";
 
 const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
 const FILES = "https://www.googleapis.com/drive/v3/files";
@@ -8,9 +15,54 @@ const FIELDS = "id,name,size,md5Checksum";
 
 let google = null;
 let pass = null; // { token, until }
+let lasting = null; // locked by our server
+let isLasting = false; // the server can renew it
+setting("daily").then((can) => (isLasting = can));
 
 export const isConnected = () => Boolean(pass) && Date.now() < pass.until;
-export const forget = () => (pass = null);
+// Also when the hour is over, as we can get a new one without a question.
+export const canConnect = () => isConnected() || Boolean(lasting);
+export function forget() {
+  pass = null;
+  lasting = null;
+}
+export async function load() {
+  forget();
+  const mine = owner();
+  const saved = await readMine("drive");
+  if (mine === owner()) lasting = saved;
+}
+export async function disconnect() {
+  forget();
+  await writeMine("drive", null);
+}
+
+const YES_AGAIN = "Google Drive needs your yes again. Press the button once more.";
+const yesAgain = () => Object.assign(new Error(YES_AGAIN), { isOver: true });
+
+// Asks our server, which asks Google
+async function permission(path, body) {
+  const mine = owner();
+  let answer;
+  try {
+    answer = await fetch(`/drive/${path}`, { method: "POST", headers: { authorization: `Bearer ${await token()}` }, body, signal: AbortSignal.timeout(40_000) });
+  } catch (error) {
+    throw new Error("Could not reach Alap. Check your internet and try again.", { cause: error });
+  }
+  if (mine !== owner()) throw new Error("Someone else logged in, so the backup stopped.");
+  if (answer.status === 410) {
+    await disconnect(); // they took it back, or it got too old
+    throw yesAgain();
+  }
+  if (answer.status === 403) throw new Error("Alap needs your yes to save the backup in your Google Drive.");
+  if (!answer.ok) throw new Error("Could not connect Google Drive. Please try again later.");
+  const got = await answer.json();
+  pass = { token: got.token, until: Date.now() + (got.seconds - 60) * 1000 };
+  if (got.lasting) await writeMine("drive", (lasting = got.lasting));
+}
+
+let renewing = null;
+const renew = () => (renewing ??= permission("renew", lasting).finally(() => (renewing = null)));
 
 // Before the button is pressed, as a browser lets us open the window of Google only right after a press.
 export const prepare = () => (google ??= new Promise((done, fail) => {
@@ -19,21 +71,36 @@ export const prepare = () => (google ??= new Promise((done, fail) => {
   document.head.append(tag);
 }));
 
-// Google asks the person, and gives us access for about an hour. Call this directly from a press.
+// Google asks the person, if we have no permission yet. Call this directly from a press.
 export function connect(client, email) {
   if (isConnected()) return Promise.resolve();
+  if (lasting) return renew();
   if (!window.google?.accounts) return prepare().then(() => { throw new Error("Google is ready now. Please press again."); });
+  const failed = ({ type }) => new Error(type === "popup_failed_to_open" ? "Your browser blocked the window of Google. Please allow it and press again." : "Google Drive is not connected.");
+  const isYes = ({ error, scope }) => !error && (scope ?? "").split(" ").includes(SCOPE);
+  const no = () => new Error("Alap needs your yes to save the backup in your Google Drive.");
+  if (isLasting) return new Promise((done, fail) => {
+    window.google.accounts.oauth2.initCodeClient({
+      client_id: client,
+      scope: SCOPE,
+      include_granted_scopes: false,
+      login_hint: email,
+      ux_mode: "popup",
+      callback: (answer) => (isYes(answer) ? permission("connect", answer.code).then(done, fail) : fail(no())),
+      error_callback: (problem) => fail(failed(problem)),
+    }).requestCode();
+  });
   return new Promise((done, fail) => {
     window.google.accounts.oauth2.initTokenClient({
       client_id: client,
       scope: SCOPE,
       login_hint: email,
       callback(answer) {
-        if (answer.error || !window.google.accounts.oauth2.hasGrantedAllScopes(answer, SCOPE)) return fail(new Error("Alap needs your yes to save the backup in your Google Drive."));
+        if (!isYes(answer)) return fail(no());
         pass = { token: answer.access_token, until: Date.now() + (answer.expires_in - 60) * 1000 };
         done();
       },
-      error_callback: ({ type }) => fail(new Error(type === "popup_failed_to_open" ? "Your browser blocked the window of Google. Please allow it and press again." : "Google Drive is not connected.")),
+      error_callback: (problem) => fail(failed(problem)),
     }).requestAccessToken({ prompt: "" });
   });
 }
@@ -44,7 +111,10 @@ const pause = (time) => new Promise((done) => setTimeout(done, time));
 // `isOpen` is for an upload that began: its address is enough, so it may take longer than our hour.
 async function ask(url, options = {}, fine = [], isOpen = false) {
   for (let tries = 0; ; tries++) {
-    if (!isOpen && !isConnected()) throw Object.assign(new Error("Google Drive needs your yes again. Press the button once more."), { isOver: true });
+    if (!isOpen && !isConnected()) {
+      if (!lasting) throw yesAgain();
+      await renew();
+    }
     let answer;
     try {
       answer = await fetch(url, { ...options, headers: { ...options.headers, ...(!isOpen && { authorization: `Bearer ${pass.token}` }) } });
@@ -54,9 +124,9 @@ async function ask(url, options = {}, fine = [], isOpen = false) {
       continue;
     }
     if (answer.ok || fine.includes(answer.status)) return answer;
-    if (answer.status === 401 && !isOpen) {
-      forget();
-      continue; // tells it at the top
+    if (answer.status === 401 && !isOpen && tries < 4) {
+      pass = null;
+      continue; // gets a new one at the top, or tells it
     }
     const why = (await answer.json().catch(() => null))?.error?.errors?.[0]?.reason ?? "";
     if (why === "storageQuotaExceeded") throw new Error("Your Google Drive is full. Make some room, or leave out the videos.");

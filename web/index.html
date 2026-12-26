@@ -340,7 +340,9 @@
       <div><button class="circle" id="new-key" aria-label="Change the password"><svg><use href="#i-key"/></svg></button><span class="caption">Password</span></div>
       <div><button class="circle" id="delete-backup" aria-label="Delete the backup"><svg><use href="#i-delete"/></svg></button><span class="caption">Delete</span></div>
     </div>
-    <p class="quiet">Alap saves by itself for about an hour, or until you close this tab. Then Google needs your yes again.</p>
+    <label id="daily" hidden><span>Back up every day<small class="quiet">By itself, when Alap is open in this browser</small></span><input type="checkbox" id="save-daily" aria-label="Back up every day"></label>
+    <p class="quiet" id="daily-notes" hidden>In Safari, notes from the Notes app go along only when you press Back up now.</p>
+    <p class="quiet" id="hourly" hidden>Alap saves by itself for about an hour, or until you close this tab. Then Google needs your yes again.</p>
   </section>
 
   <div class="pill" id="backup-ask" hidden><span></span>

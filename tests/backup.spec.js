@@ -1,20 +1,38 @@
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { expect, test } from "@playwright/test";
 
 // The backup in Google Drive. Google and the Notes app are not real here, and the rest is.
-// The server must run with GOOGLE_CLIENT_ID=test
+// The server must run with GOOGLE_CLIENT_ID=test, GOOGLE_CLIENT_SECRET=test and GOOGLE_TOKEN_URL=http://127.0.0.1:5192
 
 const fake = readFileSync(new URL("./fake-login.js", import.meta.url), "utf8");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const PASSWORD = "seven green lamps";
 
 const GOOGLE = `window.google = { accounts: { oauth2: {
-  hasGrantedAllScopes: () => !window.saysNo,
-  initTokenClient: (options) => ({ requestAccessToken() {
+  initCodeClient: (options) => ({ requestCode() {
     window.scope = options.scope;
-    setTimeout(() => options.callback({ access_token: "pass", expires_in: 3600 }), 20);
+    window.yeses = (window.yeses ?? 0) + 1;
+    setTimeout(() => options.callback(window.saysNo ? { error: "access_denied" } : { code: window.googleCode ?? "fine", scope: options.scope }), 20);
   } }),
 } } };`;
+
+// Where our server gets the permission. Someone with the code "taken back" says yes, and takes it back right after.
+const asked = [];
+const google = createServer((request, reply) => {
+  let body = "";
+  request.on("data", (data) => (body += data)).on("end", () => {
+    const form = Object.fromEntries(new URLSearchParams(body));
+    asked.push(form);
+    const isGone = form.refresh_token === "lasting taken back";
+    const scope = "https://www.googleapis.com/auth/drive.appdata";
+    reply.writeHead(isGone ? 400 : 200, { "content-type": "application/json" });
+    reply.end(JSON.stringify(isGone ? { error: "invalid_grant" } : { access_token: "pass", expires_in: 3600, scope, ...(form.code && { refresh_token: `lasting ${form.code}` }) }));
+  });
+});
+test.describe.configure({ mode: "default" }); // one after the other, as there is only one Google
+test.beforeAll(() => new Promise((done) => google.listen(5192, "127.0.0.1", done)));
+test.afterAll(() => new Promise((done) => google.close(done)));
 
 // Keeps notes in the page, as the real one does
 const NOTES = `<script>
@@ -130,7 +148,7 @@ const remember = (page, name) => page.evaluate(async (name) => {
 async function openBackup(page) {
   await button(page, "Your account").click();
   await button(page, "Backup").click();
-  await page.waitForFunction(() => window.google);
+  await page.waitForFunction(() => window.google?.accounts);
   await button(page, "Connect Google Drive").click();
 }
 async function make(page) {
@@ -382,4 +400,90 @@ test("only what you check is saved, and what was saved before stays", async ({ b
   await box("Videos").check();
   await expect(box("Calls")).toBeChecked();
   await page.context().close();
+});
+
+// Makes the last backup older than it is
+const wait = (page, hours) => page.evaluate(async (hours) => {
+  const { readMine, writeMine } = await import("/recordings.js");
+  const state = await readMine("backup");
+  await writeMine("backup", { ...state, last: state.last - hours * 3600_000 });
+}, hours);
+const saves = (drive) => drive.asked.filter((one) => !one.startsWith("GET")).length;
+
+test("after one yes, it stays connected, and saves by itself every day", async ({ browser }) => {
+  const drive = new Drive();
+  const page = await device(browser, drive, "Dina Roy");
+  await make(page);
+  expect(await page.evaluate(() => window.yeses)).toBe(1);
+  expect(asked.findLast(({ code }) => code)).toEqual({ client_id: "test", client_secret: "test", grant_type: "authorization_code", code: "fine", redirect_uri: "http://localhost:5174" });
+  await expect(page.getByLabel("Back up every day")).toBeChecked();
+  // What this browser keeps says nothing to someone who finds it
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("lasting");
+
+  // Not again on the same day
+  await record(page, "first");
+  drive.asked = [];
+  await wait(page, 20);
+  await page.reload();
+  await expect(button(page, "Your account")).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(drive.asked).toEqual([]);
+
+  await wait(page, 5);
+  await page.reload();
+  await expect.poll(() => saves(drive), { timeout: 10_000 }).toBe(1);
+  // The page of the backup opens at once, without a question from Google
+  await button(page, "Your account").click();
+  await button(page, "Backup").click();
+  await expect(page.getByText(/^Last backup:/)).toBeVisible();
+  await button(page, "Back up now").click();
+  await expect(page.getByText(/^Last backup:/)).toBeVisible();
+  expect(await page.evaluate(() => window.google?.accounts)).toBeUndefined();
+
+  // Also after they log out and in again
+  await page.goto("/?as=Someone Else");
+  await expect(button(page, "Start a call")).toBeVisible();
+  await button(page, "Your account").click();
+  await button(page, "Backup").click();
+  await expect(button(page, "Connect Google Drive")).toBeVisible();
+  await page.goto("/?as=Dina Roy");
+  await expect(button(page, "Start a call")).toBeVisible();
+  await button(page, "Your account").click();
+  await button(page, "Backup").click();
+  await expect(button(page, "Back up now")).toBeVisible();
+
+  // Off is off
+  await page.getByLabel("Back up every day").uncheck();
+  await record(page, "second");
+  await wait(page, 100);
+  drive.asked = [];
+  await page.reload();
+  await expect(button(page, "Your account")).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(drive.asked).toEqual([]);
+  await page.context().close();
+});
+
+test("when they take the permission back, they hear it, and one more yes is enough", async ({ browser }) => {
+  const drive = new Drive();
+  const page = await device(browser, drive, "Esha Roy");
+  await page.evaluate(() => (window.googleCode = "taken back"));
+  await make(page);
+  await wait(page, 30);
+  await page.reload();
+  await expect(page.getByRole("alert").filter({ visible: true })).toHaveText(/^Your daily backup stopped/);
+  await openBackup(page);
+  await expect(page.getByText(/^Last backup:/)).toBeVisible();
+  await page.context().close();
+});
+
+test("only the account that said yes can use the permission, and only from our page", async ({ request }) => {
+  const post = (path, data, name = "Asha", origin = "http://localhost:5174") => request.post(`/drive/${path}`, { data, headers: { "content-type": "text/plain", origin, authorization: `Bearer ${name}` } });
+  const { lasting, token } = await (await post("connect", "fine")).json();
+  expect(token).toBe("pass");
+  expect(lasting).not.toContain("lasting");
+  expect(await (await post("renew", lasting)).json()).toEqual({ token: "pass", seconds: 3600 });
+  expect((await post("renew", lasting, "Ravi")).status()).toBe(410);
+  expect((await post("renew", lasting, "Asha", "https://elsewhere.com")).status()).toBe(403);
+  expect((await post("renew", "x".repeat(5000))).status()).toBe(413);
 });

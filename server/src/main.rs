@@ -1,6 +1,7 @@
 //! The Alap server. It shows the website and passes video and sound between the people of a call.
 
 mod ai;
+mod drive;
 mod login;
 mod media;
 mod relay;
@@ -31,6 +32,7 @@ use axum::{
     routing::{get, post},
 };
 use ai::{Ai, Caption, MAX_TRANSCRIPT, Summary};
+use drive::{Drive, Pass};
 use login::Login;
 use media::Command;
 use relay::{Relay, Routes};
@@ -78,6 +80,8 @@ struct App {
     clerk_key: Option<String>,
     /// Our app at Google, for backups in Google Drive. It is no secret.
     google_client: Option<String>,
+    /// For a backup each day
+    drive: Option<Drive>,
     recording_secret: Option<String>,
     login: Option<Login>,
     ai: Ai,
@@ -106,7 +110,9 @@ async fn main() {
         format!("{bytes:?}")
     });
     let (media, relay) = start_media().await;
-    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, relay, lines: Default::default(), clerk_key, google_client: env::var("GOOGLE_CLIENT_ID").ok().filter(|id| !id.is_empty()), recording_secret, login, ai: Ai::new(), next_connection: AtomicU64::new(1) });
+    let google_client = env::var("GOOGLE_CLIENT_ID").ok().filter(|id| !id.is_empty());
+    let drive = Drive::new(google_client.as_deref(), recording_secret.as_deref());
+    let app = Arc::new(App { rooms: Mutex::new(Rooms::new(link_secret)), media, relay, lines: Default::default(), clerk_key, google_client, drive, recording_secret, login, ai: Ai::new(), next_connection: AtomicU64::new(1) });
 
     let minute = app.clone();
     tokio::spawn(async move {
@@ -127,6 +133,8 @@ async fn main() {
         .route("/sitemap.xml", get(sitemap))
         .route("/recording-key", post(recording_key))
         .route("/link", post(new_link))
+        .route("/drive/connect", post(connect_drive).layer(DefaultBodyLimit::max(4000)))
+        .route("/drive/renew", post(renew_drive).layer(DefaultBodyLimit::max(4000)))
         .route("/summary", post(summary).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT + 1000)))
         .route("/translate", post(translate).layer(DefaultBodyLimit::max(10_000)))
         .route_service("/privacy", ServeFile::new(format!("{web}/privacy.html")))
@@ -202,7 +210,7 @@ fn own_ip() -> Option<IpAddr> {
 }
 
 async fn settings(State(app): State<Arc<App>>) -> impl IntoResponse {
-    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.can_sum_up(), "translations": app.ai.can_translate(), "schedule": app.recording_secret.is_some(), "backup": app.google_client.as_ref().filter(|_| app.recording_secret.is_some()) }))
+    Json(json!({ "clerkKey": app.clerk_key, "summaries": app.ai.can_sum_up(), "translations": app.ai.can_translate(), "schedule": app.recording_secret.is_some(), "backup": app.google_client.as_ref().filter(|_| app.recording_secret.is_some()), "daily": app.drive.is_some() }))
 }
 
 /// Recordings stay in the browser, locked with this key. We give it only to the account that made them, so nobody
@@ -228,6 +236,21 @@ async fn new_link(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Str
     app.recording_secret.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
     let user = who_asks(&app, &headers).await?;
     Ok(app.rooms.lock().unwrap().new_code(&user))
+}
+
+/// Someone lets us use the hidden folder in their Google Drive. The body is the code that Google gave their browser.
+async fn connect_drive(State(app): State<Arc<App>>, headers: HeaderMap, code: String) -> Result<Json<Pass>, StatusCode> {
+    let user = who_asks(&app, &headers).await?;
+    let drive = app.drive.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    // `who_asks` looked at it: it is our own website.
+    let site = headers.get(header::ORIGIN).and_then(|site| site.to_str().ok()).unwrap_or_default();
+    drive.connect(&user, site, &code).await.map(Json)
+}
+
+/// Their browser has a permission from before, and needs a new one for the next hour.
+async fn renew_drive(State(app): State<Arc<App>>, headers: HeaderMap, lasting: String) -> Result<Json<Pass>, StatusCode> {
+    let user = who_asks(&app, &headers).await?;
+    app.drive.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?.renew(&user, &lasting).await.map(Json)
 }
 
 /// Someone pressed the button to sum up a recorded call. The body is its transcript.

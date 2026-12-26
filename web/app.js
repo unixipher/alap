@@ -340,6 +340,7 @@ async function unlockRecordings() {
     changeRecent(); // reads them
     mayRecord = (await unlocked) && canRecord && !isMobile;
     await backup.load();
+    saveQuietly();
     await loadRecordings();
   } catch (error) {
     console.warn("Recordings:", error);
@@ -395,16 +396,18 @@ const many = (count, name) => `${count} ${name}${count === 1 ? "" : "s"}`;
 
 function drawBackup() {
   $("backup-text").textContent = backup.isOn()
-    ? "Connect Google Drive again to save what is new, or to restore something."
+    ? "Connect Google Drive once more to save what is new, or to restore something."
     : "Keep your calls, transcripts, summaries and notes in your own Google Drive, so a new phone or computer has them too.";
   const last = backup.last();
   $("backup-last").textContent = last ? `Last backup: ${dayOf(last)}${backup.videosLeft() ? `, without ${many(backup.videosLeft(), "video")}` : ""}` : "Nothing is saved yet.";
   for (const what of KINDS) $(`save-${what}`).checked = backup.wants(what);
   $("back-up").disabled = !KINDS.some(backup.wants);
+  $("save-daily").checked = backup.isDaily();
   const size = recorded.reduce((sum, one) => sum + (one.noVideo ? 0 : one.size), 0);
   $("videos-size").textContent = size ? `${sizeOf(size)} on this device` : "There are none on this device";
 }
 function showStep(name) {
+  if (name === "start" && !drive.canConnect()) drive.prepare().catch(explain);
   askSure(null);
   drawBackup();
   step(name);
@@ -438,7 +441,7 @@ async function withDrive(work) {
   } catch (error) {
     if (me !== mine) return;
     const now = $("backup").dataset.step;
-    if (!drive.isConnected() || (now === "busy" && !backup.isOn())) showStep("start");
+    if (error.isGone || !drive.canConnect() || (now === "busy" && !backup.isOn())) showStep("start");
     else if (now === "busy") showStep("ready");
     explain(error);
   } finally {
@@ -447,6 +450,11 @@ async function withDrive(work) {
 }
 
 let driveClient = null;
+setting("daily").then((can) => {
+  $("daily").hidden = !can;
+  $("hourly").hidden = can;
+  $("daily-notes").hidden = !can || !myNotes.areApart;
+});
 setting("backup").then((client) => {
   driveClient = client;
   $("to-backup-label").hidden = !client;
@@ -456,8 +464,7 @@ $("to-backup").onclick = () => {
   say("");
   changing = false;
   show("backup");
-  drive.prepare().catch(explain);
-  showStep(backup.isWorking() ? "busy" : drive.isConnected() && backup.isOn() ? "ready" : "start");
+  showStep(backup.isWorking() ? "busy" : drive.canConnect() && backup.isOn() ? "ready" : "start");
 };
 $("backup-back").onclick = () => {
   if (changing) {
@@ -568,6 +575,7 @@ for (const what of KINDS) $(`save-${what}`).onchange = async ({ target }) => {
   await backup.setWants(what, target.checked);
   drawBackup();
 };
+$("save-daily").onchange = ({ target }) => backup.setDaily(target.checked);
 $("new-key").onclick = () => { changing = true; say(""); showStep("new"); };
 const deleteAll = async () => {
   showProgress("Deleting the backup...", 0);
@@ -588,12 +596,26 @@ $("backup-yes").onclick = () => {
   return isDirect ? action().catch(explain) : withDrive(action);
 };
 
-// While Google still lets us, what is new goes into the backup by itself.
+// Once a day, what is new goes into the backup by itself. Also each time someone comes back here while Google still lets us.
 async function saveQuietly() {
-  if (!backup.isOn() || !backup.last() || !drive.isConnected() || backup.isWorking() || call) return;
-  await backup.backUp(() => {}, ofCall).catch((error) => console.warn("Backup:", error));
+  const isDue = backup.isDue() && drive.canConnect();
+  if (!isDue && !(backup.isOn() && backup.isDaily() && backup.last() && drive.isConnected())) return;
+  if (backup.isWorking() || isBusy || call) return;
+  const mine = me;
+  const isShown = () => document.body.dataset.page === "backup" && $("backup").dataset.step === "busy";
+  try {
+    await backup.backUp((text, part) => isShown() && showProgress(text, part), ofCall);
+  } catch (error) {
+    console.warn("Backup:", error);
+    if (me === mine && !drive.canConnect() && document.body.dataset.page === "home") say("Your daily backup stopped, as Google Drive needs your yes again. Open Backup in your account to go on.");
+  }
+  if (me === mine && isShown()) showStep(drive.canConnect() && backup.isOn() ? "ready" : "start");
 }
-addEventListener("beforeunload", (event) => backup.isWorking() && event.preventDefault());
+// For a tab that stays open for days
+setInterval(() => backup.isDue() && saveQuietly(), 15 * 60 * 1000);
+addEventListener("visibilitychange", () => document.visibilityState === "visible" && backup.isDue() && saveQuietly());
+// One that runs by itself goes on next time, so it keeps nobody here.
+addEventListener("beforeunload", (event) => isBusy && backup.isWorking() && event.preventDefault());
 
 // "Asha", "Asha and Ravi", "Asha, Ravi and Mina"
 const list = (names) => names.join(", ").replace(/, ([^,]*)$/, " and $1");

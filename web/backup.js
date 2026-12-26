@@ -85,7 +85,7 @@ async function openCopy(copies, secret) {
 
 // ---------- what this device knows ----------
 //
-// { id, key, last, calls, notes, videos, left, marks }. It is locked with the key of your account, like your recordings.
+// { id, key, last, daily, calls, notes, videos, left, marks }. It is locked with the key of your account, like your recordings.
 // `marks` has what we last saved for each file: { name: { hash, md5 } }.
 
 let state = null;
@@ -96,8 +96,19 @@ export const videosLeft = () => state?.left ?? 0; // that are not in the last ba
 export const wants = (what) => (what === "videos" ? state?.videos === true : state?.[what] !== false);
 const keep = () => recordings.writeMine("backup", state);
 
+const DAY = 24 * 60 * 60 * 1000;
+export const isDaily = () => state?.daily !== false;
+export function setDaily(yes) {
+  if (!state) return;
+  state.daily = yes;
+  return keep();
+}
+// Not before the first one, which someone starts by hand
+export const isDue = () => isOn() && isDaily() && last() > 0 && Math.abs(Date.now() - last()) >= DAY;
+
 export async function load() {
   state = null;
+  await drive.load();
   state = await recordings.readMine("backup");
   return isOn();
 }
@@ -171,6 +182,7 @@ export async function removeAll() {
   for (const file of [files.get(KEYS), ...files.values()]) if (file) await drive.remove(file);
   state = null;
   await recordings.writeMine("backup", null);
+  await drive.disconnect();
 }
 
 // ---------- one at a time ----------
@@ -191,7 +203,7 @@ async function alone(work) {
       if (!lock) throw new Error("A backup is going on in another tab.");
       check();
       const files = await drive.list();
-      if ((await copiesInDrive(files))?.id !== state.id) throw Object.assign(new Error("This backup was deleted or made again on another device. Please go back and open it."), { isGone: true });
+      if ((await copiesInDrive(files))?.id !== state.id) throw Object.assign(new Error("This backup was deleted or made again on another device. Press the button to go on."), { isGone: true });
       return work(files, await tools(toBytes(state.key)), check);
     });
   } finally {

@@ -34,7 +34,8 @@ pub const MAX_CHAT: usize = 20_000;
 /// Locked drawings. A big board comes in parts.
 pub const MAX_DRAW: usize = 60_000;
 /// How often one person may open a link in a minute. This stops people from guessing codes.
-const MAX_TRIES: u32 = 30;
+/// The tests share a few names, so they need more.
+const MAX_TRIES: u32 = if cfg!(feature = "test-login") { 300 } else { 30 };
 /// How long a code stays with its people after all of them have lost their connection.
 const KEEP_ROOM: Duration = Duration::from_secs(120);
 
